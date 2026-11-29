@@ -269,12 +269,13 @@ body.dark-mode #resumeBox,body.dark-mode #resumeBoxKhatma{background:#7A5A00;col
    in the khatma mushaf - clearly apart from the gold of the bar */
 #khatmaAsk{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;direction:rtl;}
 #khatmaAsk.show{display:flex;}
-#khatmaAskCard{background:#FFFDF6;border:2px solid #E8B84B;border-radius:16px;box-shadow:0 6px 22px rgba(0,0,0,.35);width:min(88vw,380px);padding:16px 16px 14px;font-family:sans-serif;font-weight:700;color:#211C14;text-align:center;}
-#khatmaAskTitle{font-size:21px;color:#5B2E8C;margin-bottom:6px;}
-#khatmaAskText{font-size:17px;line-height:1.6;margin-bottom:14px;}
-#khatmaAskCard button{display:block;width:100%;box-sizing:border-box;font-family:sans-serif;font-weight:700;font-size:18px;border-radius:11px;padding:11px 8px;margin-top:9px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
-#khatmaAskAam{background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;border:2px solid #0E4433;}
+#khatmaAskCard{background:#FFFDF6;border:2px solid #E8B84B;border-radius:16px;box-shadow:0 6px 22px rgba(0,0,0,.35);width:min(92vw,400px);padding:16px 12px 14px;font-family:sans-serif;font-weight:700;color:#211C14;text-align:center;}
+#khatmaAskTitle{font-size:22px;color:#5B2E8C;margin-bottom:14px;}
+#khatmaAskBtns{display:flex;gap:7px;}
+#khatmaAskCard button{flex:1 1 0;min-width:0;box-sizing:border-box;font-family:sans-serif;font-weight:700;font-size:15.5px;line-height:1.3;white-space:nowrap;border-radius:11px;padding:11px 2px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+#khatmaAskAam{flex-grow:1.35 !important;background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;border:2px solid #0E4433;}
 #khatmaAskKhatma{background:#F3ECFA;color:#5B2E8C;border:2px solid #8E6BB8;}
+#khatmaAskNo{background:#F6EFDC;color:#6B1D1D;border:2px solid #B08A3A;}
 body.dark-mode #khatmaAskCard{background:#26231D;color:#EDE6D3;}
 body.dark-mode #khatmaAskTitle{color:#CDB4EE;}
 #resumeBox{background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;border-color:#2E7D3E;}
@@ -31332,13 +31333,13 @@ function syncSurahBarMark() {
   refreshSpeedLabels();
 }
 function closeReciteModeBarLayer() {
+  khatmaAyahOk = false;
   reciteModeBarEl.style.display = 'none';
   syncSurahBarMark();
   reciteNavSurah = null; reciteViewDetached = false;
   if (typeof hideRepeatMenu === 'function') hideRepeatMenu();
 }
 function openReciteModeBar() {
-  if (!reciteBarShowing() && khatmaAsk(() => openReciteModeBar())) return;
   if (wbwOn) setWbwOn(false, true);
   reciteBarDX = 0; reciteBarDY = 0;
   // every time تلاوة is opened (and nothing is playing) it starts on استمرار;
@@ -31363,8 +31364,14 @@ function closeReciteModeBar() {
   closeSpecificLayer(closeReciteModeBarLayer);
 }
 
+// the ayah bar in صفحة الختمة: playing on «استمرار» (which carries the page
+// along with it) asks first, once while the bar stays open; «مرة» and
+// «تكرار» stay on their ayah, so they never ask
+let khatmaAyahOk = false;
 reciteModeBarPlayBtn.addEventListener('click', () => {
   if (reciteBarVariant === 'surah') { orangePlayToggle(); return; }
+  if (!reciting && reciteMode === 'continuous' && !khatmaAyahOk &&
+      khatmaAsk(() => { khatmaAyahOk = true; reciteModeBarPlayBtn.click(); })) return;
   if (reciting) stopRecitation();
   else startRecitationRespectingSelection();
 });
@@ -32207,7 +32214,6 @@ document.querySelectorAll('.ayah-popup-title').forEach((btn) => {
     if (ayahPopupCloseCooldownActive()) return;
     const action = btn.dataset.action;
     if (action === 'recite') {
-      if (!reciteBarShowing() && khatmaAsk(() => btn.click())) return;
       // the window gives way to the red bar; the chosen ayah stays selected
       // as the one the recitation starts from
       if (!reciteBarShowing()) {
@@ -34049,11 +34055,12 @@ function khatmaAsk(again) {
     box = document.createElement('div');
     box.id = 'khatmaAsk';
     box.innerHTML = '<div id="khatmaAskCard" role="dialog" aria-modal="true">' +
-      '<div id="khatmaAskTitle">صفحة الختمة</div>' +
-      '<div id="khatmaAskText">هذا الاختيار يغيّر الموضع الذي وصلت إليه في الختمة.</div>' +
-      '<button id="khatmaAskAam">نفّذه في الصفحة العامة</button>' +
-      '<button id="khatmaAskKhatma">غيّر موضعي في الختمة</button>' +
-      '</div>';
+      '<div id="khatmaAskTitle">أنت في الختمة</div>' +
+      '<div id="khatmaAskBtns">' +
+      '<button id="khatmaAskKhatma">نفّذه هنا</button>' +
+      '<button id="khatmaAskAam">نفّذه في العامة</button>' +
+      '<button id="khatmaAskNo">لا تنفّذه</button>' +
+      '</div></div>';
     document.body.appendChild(box);
     const pick = (inAam) => (e) => {
       e.stopPropagation();
@@ -34066,6 +34073,7 @@ function khatmaAsk(again) {
     };
     box.querySelector('#khatmaAskAam').addEventListener('click', pick(true));
     box.querySelector('#khatmaAskKhatma').addEventListener('click', pick(false));
+    box.querySelector('#khatmaAskNo').addEventListener('click', (e) => { e.stopPropagation(); khatmaAskHide(true); });
     // a tap outside the box: nothing is done
     box.addEventListener('click', (e) => { if (e.target === box) khatmaAskHide(true); });
   }
@@ -36199,7 +36207,7 @@ function renderGuideTab() {
     ]},
     { title: '٦. القائمة الجانبية (بالتفصيل)', items: [
       { i: ['sb_header'], t: 'في أعلاها، من اليمين: كلمة «القائمة الجانبية» فوق عمود العناوين، ثم زرا الصفحتين:' },
-      { i: ['sb_aam', 'sb_khatma'], t: '<b>الصفحة العامة</b> و<b>صفحة الختمة</b>: في التطبيق صفحتان تعمل كل منهما وحدها، لكل منهما موضع قراءتها وخطوات رجوعها: «الصفحة العامة» للقراءة المعتادة، و«صفحة الختمة» لختمة تمضي فيها بالترتيب. والنقر على أحدهما يعود إليها كما تُركت. والمحفوظات والإعدادات مشتركة بينهما. وصفحة الختمة محمية: كل ما يغيّر موضعها (اختيار سورة أو جزء أو صفحة أو آية، ونتيجة البحث، والمحفوظات، والاستماع، والأوامر الصوتية) يسأل أولاً: <b>نفّذه في الصفحة العامة</b> فتبقى الختمة في موضعها، أو <b>غيّر موضعي في الختمة</b>. والنقر خارج السؤال أو الرجوع يلغيه. أما التمرير باليد أو التلقائي فيمضي في الختمة كما هو.' },
+      { i: ['sb_aam', 'sb_khatma'], t: '<b>الصفحة العامة</b> و<b>صفحة الختمة</b>: في التطبيق صفحتان تعمل كل منهما وحدها، لكل منهما موضع قراءتها وخطوات رجوعها: «الصفحة العامة» للقراءة المعتادة، و«صفحة الختمة» لختمة تمضي فيها بالترتيب. والنقر على أحدهما يعود إليها كما تُركت. والمحفوظات والإعدادات مشتركة بينهما. وصفحة الختمة محمية: كل ما يغيّر موضعها (اختيار سورة أو جزء أو صفحة أو آية، والنقر في حقل البحث، واختيار أحد المحفوظات، واستماع السورة، وتشغيل استماع الآية على «استمرار»، والأوامر الصوتية) يُظهر أولاً «أنت في الختمة» وثلاثة أزرار: <b>نفّذه هنا</b> فيتغيّر موضع الختمة، و<b>نفّذه في العامة</b> فتبقى الختمة في موضعها، و<b>لا تنفّذه</b>. أما الانتقال بين الصفحات يميناً ويساراً، والتمرير باليد أو التلقائي، واستماع الآية على «مرة» أو «تكرار»، فتمضي في الختمة بلا سؤال.' },
       'وتحتهما يميناً عمود العناوين من الأعلى إلى الأسفل، والنقر على العنوان يُظهر محتواه يساراً:',
       { h: 'tab_duas', i: ['c_duas'], t: '<b>دعاء</b>: أدعية مأثورة: قبل التلاوة، وبعدها، وفي سجود التلاوة، ودعاء الختم. والنقر على العنوان يُظهر نص الدعاء.' },
       { h: 'tab_surah', i: ['sb_surah_list'], t: '<b>سورة</b>: قائمة السور، وهي ما تُفتح عليه القائمة. في كل سطر: ترتيب السورة، واسمها، وعدد آياتها، ورمز نزولها (مكية أو مدنية)، ورقم صفحتها. والنقر على السورة ينقل إليها. وفي أعلاها حقل للبحث باسم السورة أو ترتيبها.' },
@@ -38379,7 +38387,6 @@ function showSearchPage(q) {
     }
     div.innerHTML = '<div class="txt"><span class="result-num">' + toArabicDigits(idx + 1) + '.</span> <span class="result-ayah-text">' + fullText + '</span></div><div class="meta">' + (SURAH_NAMES[r.surah] || '') + ' — آية ' + ayahAr + ' — صفحة ' + r.page + '</div>';
     div.addEventListener('click', () => {
-      if (khatmaAsk(() => div.click())) return;
       const needsPageChange = r.page !== pageNum;
       // closeSearchPageLayer (which flips mainEl back to visible) has to
       // run BEFORE centerOn, not after: centerOn renders the destination
@@ -38448,6 +38455,11 @@ function hideSearchPage() {
 }
 
 let searchDebounceTimer = null;
+// in صفحة الختمة, tapping into the search field asks first (see khatmaAsk)
+document.getElementById('headerSearch').addEventListener('focus', (e) => {
+  const el = e.target;
+  if (khatmaAsk(() => el.focus())) el.blur();
+});
 document.getElementById('headerSearch').addEventListener('input', (e) => {
   const raw = e.target.value;
   if (raw.trim() && sidebar.classList.contains('open')) closeSidebar();
