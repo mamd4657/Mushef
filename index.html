@@ -445,6 +445,17 @@ main{max-width:760px;margin:0 auto;padding:0 8px;}
 #vScrollWrap *{overflow-anchor:none;}
 #freeScrollWrap,#freeScrollWrap *{overflow-anchor:none;}
 .vSlot{box-sizing:border-box;padding:0 7px 6px;}
+/* the three prayer pages (before page 1, after page 604) */
+.page-frame.dua-page{display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;}
+body.bound-fit #boundPagesContainer .vSlot.dua-slot .page-frame,body.bound-fit #swipeOverlay .vSlot.dua-slot .page-frame{height:100%;min-height:0;}
+.dua-page .duaPageInner{flex:1 1 auto;display:flex;flex-direction:column;justify-content:center;padding:10px 14px;direction:rtl;}
+.dua-page .duaPageTitle{font-family:sans-serif;font-weight:800;color:#7B2E2E;text-align:center;font-size:1.15em;margin:0 0 .6em;}
+.dua-page .dua-intro{font-size:.78em;margin:.2em 0 .45em;}
+.dua-page .dua-text{font-size:1em;margin:0 0 .4em;line-height:1.95;}
+.free-dua-page .duaPageInner{padding:22px 14px 26px;}
+body.dark-mode .dua-page .duaPageTitle{color:#E8B84B;}
+#floatingFrameBar .fbDuaTitle{display:block;text-align:center;font-family:sans-serif;font-weight:800;font-size:22px;line-height:1.5;color:#3D2E1C;padding:2px 8px;}
+body.dark-mode #floatingFrameBar .fbDuaTitle{color:#F6EFDC;}
 body.landscape-lock .vSlot{padding:0 26px 14px;}
 .page-frame{background:var(--pageBg,#FBF5E4);border:2px solid #0E4433;border-radius:14px;box-shadow:inset 0 0 0 4px var(--pageRing,#F6EFDC), 0 10px 30px rgba(14,68,51,.15);padding:4px;min-height:480px;position:relative;}
 .pageSideLine{position:absolute;top:-2px;bottom:-2px;width:6px;background:#0E4433;border-radius:0;right:-3px;}
@@ -26824,8 +26835,14 @@ function reflowBoundLayout() {
   if (!boundRowH && frameEl) boundSlotH = frameEl.offsetHeight;
   updateBoundSpacers();
   if (vScrollWrap && boundSlotH) {
-    setBoundScrollTop((pageNum - 1) * boundSlotH);
+    setBoundScrollTop((pageNum - SLOT_MIN) * boundSlotH);
   }
+  if (!boundRowH && frameEl) {
+    const fr = frameEl.querySelector('.page-frame');
+    if (fr && !fr.classList.contains('dua-page')) boundFrameH = fr.offsetHeight;
+    boundPagesContainer.querySelectorAll('.dua-slot .page-frame').forEach((f) => { f.style.height = boundFrameH + 'px'; });
+  } else boundPagesContainer.querySelectorAll('.dua-slot .page-frame').forEach((f) => { f.style.height = ''; });
+  fitDuaFramesIn(boundPagesContainer);
   fixFirstLineRubClearance();
 }
 
@@ -28043,6 +28060,16 @@ function updateFloatingFrameBar(n, surahOverride, rubIndexOverride) {
   const key = n + '_' + (surahOverride == null ? '' : surahOverride) + '_' + (rubIndexOverride || '');
   if (key === floatingBarKey) return;
   floatingBarKey = key;
+  if (isDuaPage(n)) {
+    // a prayer page: the gold bar holds just its title
+    const real = realPage(n);
+    bar.innerHTML = '<div class="frame-bar frame-bar-top dua-frame-bar"><span class="fbDuaTitle">' + DUA_PAGE_INFO[real].title + '</span></div>';
+    setSidebarCurrent(real, null, null);
+    positionFloatingFrameBar();
+    if (layoutMode === 'free') positionFreeScrollWrap();
+    else positionBoundScrollWrap();
+    return;
+  }
   const barMeta = computePageMeta(n, surahOverride, rubIndexOverride);
   bar.innerHTML = buildFrameBarHTML(n, barMeta);
   setSidebarCurrent(n, barMeta.surahId, barMeta.juz);
@@ -28665,7 +28692,104 @@ document.getElementById('floatingFrameBar').addEventListener('click', (e) => {
   if (pageNum) addBookmarkForPage(pageNum);
 });
 
+// ---- the three prayer pages ----
+// Page 0 (الدعاء قبل التلاوة) comes before page 1, and 605 (الدعاء بعد
+// التلاوة) and 606 (دعاء الختم) after page 604. They form a circle: past
+// دعاء الختم comes الدعاء قبل التلاوة and page 1 again, and the other way.
+// The scrolling engines mount two extra "slots" for that - slot -1 above
+// page 0 (a copy of دعاء الختم) and slot 607 below 606 (a copy of page 0) -
+// and once the reader settles in one of them (or the automatic scroll moves
+// into it) the view jumps, invisibly, to the real page (circleWrapIfNeeded).
+const DUA_BEFORE = 0, DUA_AFTER = 605, DUA_KHATM = 606;
+const SLOT_MIN = -1, SLOT_MAX = 607;
+const DUA_PAGE_INFO = {
+  0: { title: 'الدعاء قبل التلاوة', dua: 0 },
+  605: { title: 'الدعاء بعد التلاوة', dua: 1 },
+  606: { title: 'دعاء الختم', dua: 3 },
+};
+function realPage(p) { return p < DUA_BEFORE ? DUA_KHATM : (p > DUA_KHATM ? DUA_BEFORE : p); }
+function isDuaPage(p) { const r = realPage(p); return r === DUA_BEFORE || r === DUA_AFTER || r === DUA_KHATM; }
+function buildDuaPageFrame(slot, kind) {
+  const real = realPage(slot);
+  const info = DUA_PAGE_INFO[real];
+  const frame = document.createElement('div');
+  frame.className = 'page-frame dua-page' + (kind === 'free' ? ' free-dua-page' : '');
+  frame.dataset.page = String(slot);
+  const inner = document.createElement('div');
+  inner.className = 'duaPageInner';
+  const t = document.createElement('div');
+  t.className = 'duaPageTitle';
+  t.textContent = info.title;
+  inner.appendChild(t);
+  const dua = (typeof DUAS !== 'undefined') ? DUAS[info.dua] : null;
+  if (dua) dua.blocks.forEach((b) => {
+    const el = document.createElement('p');
+    el.className = b.type === 'intro' ? 'dua-intro' : 'dua-text';
+    el.textContent = b.text;
+    inner.appendChild(el);
+  });
+  frame.appendChild(inner);
+  if (kind === 'free') {
+    frame.style.cssText = 'height:auto;min-height:0;margin-bottom:14px;';
+    inner.style.fontSize = Math.max(18, freeFontPx * 0.95) + 'px';
+    return frame;
+  }
+  const slotDiv = document.createElement('div');
+  slotDiv.className = 'vSlot dua-slot';
+  slotDiv.dataset.page = String(slot);
+  slotDiv.appendChild(frame);
+  if (!boundRowH && boundFrameH) frame.style.height = boundFrameH + 'px';
+  requestAnimationFrame(() => fitDuaFrame(frame));
+  return slotDiv;
+}
+// a bound page has a fixed height: the prayer's text is sized to fill it
+function fitDuaFrame(frame) {
+  if (!frame || !frame.isConnected || !frame.clientHeight) return;
+  const inner = frame.querySelector('.duaPageInner');
+  let f = 26;
+  inner.style.fontSize = f + 'px';
+  while (inner.scrollHeight > frame.clientHeight - 8 && f > 11) { f -= 0.5; inner.style.fontSize = f + 'px'; }
+}
+function fitDuaFramesIn(root) {
+  if (root) root.querySelectorAll('.dua-slot .page-frame').forEach(fitDuaFrame);
+}
+// landscape's page height (no fixed grid there): taken from a real page
+let boundFrameH = 0;
+// The reader has come into one of the two copy slots: jump to the real page,
+// keeping exactly the same view.
+let circleWrapTimer = null;
+function scheduleCircleWrap(now) {
+  if (pageNum >= DUA_BEFORE && pageNum <= DUA_KHATM) { if (circleWrapTimer) { clearTimeout(circleWrapTimer); circleWrapTimer = null; } return; }
+  if (now) { circleWrapIfNeeded(); return; }
+  if (circleWrapTimer) clearTimeout(circleWrapTimer);
+  circleWrapTimer = setTimeout(() => { circleWrapTimer = null; circleWrapIfNeeded(); }, 180);
+}
+function circleWrapIfNeeded() {
+  const slot = pageNum;
+  if (slot >= DUA_BEFORE && slot <= DUA_KHATM) return;
+  const real = realPage(slot);
+  if (layoutMode === 'free') {
+    const wrap = document.getElementById('freeScrollWrap');
+    const container = document.getElementById('freePagesContainer');
+    const el = container && container.querySelector('[data-page="' + slot + '"]');
+    if (!wrap || !el) return;
+    const d = wrap.scrollTop - el.offsetTop;
+    renderFreeWindow(real, false);
+    const nel = container.querySelector('[data-page="' + real + '"]');
+    if (nel) setFreeScrollTop(wrap, nel.offsetTop + d);
+    if (window.freeKashidaNow) container.querySelectorAll('.freePageTextBlock').forEach((b) => window.freeKashidaNow(b));
+  } else {
+    if (!boundSlotH) return;
+    const d = vScrollWrap.scrollTop - (slot - SLOT_MIN) * boundSlotH;
+    renderBoundWindow(real, false);
+    setBoundScrollTop((real - SLOT_MIN) * boundSlotH + d);
+    reconcileBoundWindow();
+  }
+  pageNum = real;
+  store.set(mkey('last-page'), String(real));
+}
 function buildFreePageFrameElement(n) {
+  if (isDuaPage(n)) return buildDuaPageFrame(n, 'free');
   const content = buildFreePageContent(n);
   const frame = document.createElement('div');
   frame.className = 'page-frame';
@@ -28699,9 +28823,9 @@ const FREE_WINDOW_BACKWARD_RADIUS = 12;
 let freeSuppressScrollTracking = false;
 
 function renderFreeWindow(centerPage, scrollToCenter) {
-  centerPage = Math.max(1, Math.min(604, centerPage));
-  const start = Math.max(1, centerPage - FREE_WINDOW_RADIUS);
-  const end = Math.min(604, centerPage + FREE_WINDOW_RADIUS);
+  centerPage = Math.max(SLOT_MIN, Math.min(SLOT_MAX, centerPage));
+  const start = Math.max(SLOT_MIN, centerPage - FREE_WINDOW_RADIUS);
+  const end = Math.min(SLOT_MAX, centerPage + FREE_WINDOW_RADIUS);
   freeWindowStart = start;
   freeWindowEnd = end;
   segRenderCheck = true;
@@ -28743,8 +28867,8 @@ function extendFreeWindowIfNeeded() {
   // also be true right after the extend just above, undoing it on the very
   // next scroll event and fighting forever (this is what was actually
   // causing the reported back-and-forth jumping).
-  if (nearBottom && freeWindowEnd < 604) {
-    const addEnd = Math.min(604, freeWindowEnd + FREE_WINDOW_EXTEND);
+  if (nearBottom && freeWindowEnd < SLOT_MAX) {
+    const addEnd = Math.min(SLOT_MAX, freeWindowEnd + FREE_WINDOW_EXTEND);
     const frag = document.createDocumentFragment();
     for (let p = freeWindowEnd + 1; p <= addEnd; p++) frag.appendChild(buildFreePageFrameElement(p));
     container.appendChild(frag);
@@ -28805,7 +28929,7 @@ function applyDeferredFreeCorrections() {
   const nearTop = wrap.scrollTop < FREE_EDGE_THRESHOLD;
   const nearBottom = (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight) < FREE_EDGE_THRESHOLD;
 
-  if (nearTop && freeWindowStart > 1) {
+  if (nearTop && freeWindowStart > SLOT_MIN) {
     // Anchored to pageNum, not to a fixed/incremental step - see the matching
     // comment in applyDeferredBoundCorrections for why: a sustained fast
     // scroll can hit the loaded top edge and sit there (scrollTop pinned at
@@ -28814,7 +28938,7 @@ function applyDeferredFreeCorrections() {
     // buffer relative to where the reader used to be, not where they
     // actually ended up - which is what produced the reported repeated/
     // jumping page numbers while scrolling back toward the start.
-    const desiredStart = Math.max(1, pageNum - FREE_WINDOW_BACKWARD_RADIUS);
+    const desiredStart = Math.max(SLOT_MIN, pageNum - FREE_WINDOW_BACKWARD_RADIUS);
     if (desiredStart < freeWindowStart) {
       const addStart = desiredStart;
       const frag = document.createDocumentFragment();
@@ -28998,7 +29122,7 @@ function computeFloatingBarTargets(containerEl, floatBarBottomLocalY) {
     const gapTriggerY = prevPageBottomLocalY === null ? pageTopLocalY : prevPageBottomLocalY;
     if (floatBarBottomLocalY < gapTriggerY) break;
     const p = parseInt(wrapperEl.dataset.page || pageEl.dataset.page, 10);
-    if (p) bestPage = p;
+    if (!isNaN(p)) bestPage = p; // page 0 (الدعاء قبل التلاوة) counts too
     prevPageBottomLocalY = pageBottomLocalY;
     const headers = pageEl.querySelectorAll('.qheader[data-surah], .qcombo[data-surah]');
     // A header that IS this page's own very first line of content (the
@@ -29061,12 +29185,12 @@ function updateFreeCurrentPage() {
   const atMaxScroll = wrap.scrollTop >= wrap.scrollHeight - wrap.clientHeight - 1;
   if (atMaxScroll && container.lastElementChild) {
     const lastP = parseInt(container.lastElementChild.dataset.page, 10);
-    if (lastP) bestPage = lastP;
+    if (!isNaN(lastP)) bestPage = lastP;
   }
-  if (bestPage && bestPage !== pageNum) {
+  if (bestPage !== null && bestPage !== pageNum) {
     pageNum = bestPage;
     clearSearchMatchHighlightIfLeftItsPage();
-    store.set(mkey('last-page'), String(bestPage));
+    store.set(mkey('last-page'), String(realPage(bestPage)));
   }
   let surahOverride = bestSurah;
   // Same reasoning as the page-number fallback just above, but for the
@@ -29125,7 +29249,8 @@ function initFreeScrollTracking() {
     if (typeof segGuard === 'function') segGuard();
     updateFreeCurrentPage();
     noteFreeScrollActivity(); // resets the settle timer while momentum scrolling is still happening
-    if (freeAutoScrolling && freeWindowEnd >= 604 &&
+    scheduleCircleWrap(freeAutoScrolling);
+    if (freeAutoScrolling && freeWindowEnd >= SLOT_MAX &&
         (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight) < 2) {
       pauseFreeAutoScroll(true); freeTapPaused = true;
     }
@@ -29467,10 +29592,10 @@ function schedulePrefetch() {
     prefetchTimerId = null;
     const nextPage = targetPageNum + 2;
     const prevPage = targetPageNum - 2;
-    if (nextPage <= 604 && prefetchNext.page !== nextPage) {
+    if (nextPage >= 1 && nextPage <= 604 && prefetchNext.page !== nextPage) {
       prefetchNext = { page: nextPage, content: buildPageContent(nextPage) };
     }
-    if (prevPage >= 1 && prefetchPrev.page !== prevPage) {
+    if (prevPage >= 1 && prevPage <= 604 && prefetchPrev.page !== prevPage) {
       prefetchPrev = { page: prevPage, content: buildPageContent(prevPage) };
     }
   };
@@ -29485,6 +29610,7 @@ function schedulePrefetch() {
 // buildFreePageFrameElement) - no dependency on any persistent slot, so it
 // can be created/destroyed freely as the virtualized window scrolls.
 function buildBoundPageFrameElement(n) {
+  if (isDuaPage(n)) return buildDuaPageFrame(n, 'bound');
   const content = consumePrefetch(n) || buildPageContent(n);
   const vSlotDiv = document.createElement('div');
   vSlotDiv.className = 'vSlot';
@@ -32648,8 +32774,8 @@ const boundBottomSpacer = document.createElement('div');
 boundBottomSpacer.id = 'boundBottomSpacer';
 
 function updateBoundSpacers() {
-  boundTopSpacer.style.height = Math.max(0, (boundWindowStart - 1) * boundSlotH) + 'px';
-  boundBottomSpacer.style.height = Math.max(0, (604 - boundWindowEnd) * boundSlotH) + 'px';
+  boundTopSpacer.style.height = Math.max(0, (boundWindowStart - SLOT_MIN) * boundSlotH) + 'px';
+  boundBottomSpacer.style.height = Math.max(0, (SLOT_MAX - boundWindowEnd) * boundSlotH) + 'px';
 }
 
 // The only place that ever sets scrollTop directly for a reason OTHER than
@@ -32706,14 +32832,14 @@ function kickBoundFit() {
 }
 function ensureVisibleBoundPagesFitted() {
   if (!boundFitPending.size || !vScrollWrap.offsetWidth) return;
-  const cur = boundSlotH ? Math.floor(vScrollWrap.scrollTop / boundSlotH) + 1 : pageNum;
+  const cur = boundSlotH ? Math.floor(vScrollWrap.scrollTop / boundSlotH) + SLOT_MIN : pageNum;
   [cur - 1, cur, cur + 1].forEach((p) => fitBoundSlotNow(boundPagesContainer.querySelector('.vSlot[data-page="' + p + '"]')));
 }
 
 function renderBoundWindow(centerPage, scrollToCenter) {
-  centerPage = Math.max(1, Math.min(604, centerPage));
-  const start = Math.max(1, centerPage - BOUND_WINDOW_RADIUS);
-  const end = Math.min(604, centerPage + BOUND_WINDOW_RADIUS);
+  centerPage = Math.max(SLOT_MIN, Math.min(SLOT_MAX, centerPage));
+  const start = Math.max(SLOT_MIN, centerPage - BOUND_WINDOW_RADIUS);
+  const end = Math.min(SLOT_MAX, centerPage + BOUND_WINDOW_RADIUS);
   boundWindowStart = start;
   boundWindowEnd = end;
   segRenderCheck = true;
@@ -32734,6 +32860,7 @@ function renderBoundWindow(centerPage, scrollToCenter) {
   applyBoundGeometry();
   for (let p = start; p <= end; p++) {
     const el = buildBoundPageFrameElement(p);
+    if (isDuaPage(p)) { boundPagesContainer.appendChild(el); continue; }
     if (!firstEl) firstEl = el;
     if (!refEl && p > 2) refEl = el;
     boundPagesContainer.appendChild(el);
@@ -32746,16 +32873,22 @@ function renderBoundWindow(centerPage, scrollToCenter) {
   // buildBoundPageFrameElement above) is already final by this point.
   const slotRefEl = refEl || firstEl;
   applyBoundGeometry();
-  if (!boundRowH && slotRefEl) boundSlotH = slotRefEl.offsetHeight;
+  if (!boundRowH && slotRefEl) {
+    boundSlotH = slotRefEl.offsetHeight;
+    const fr = slotRefEl.querySelector('.page-frame');
+    if (fr) boundFrameH = fr.offsetHeight;
+    if (boundFrameH) boundPagesContainer.querySelectorAll('.dua-slot .page-frame').forEach((f) => { f.style.height = boundFrameH + 'px'; });
+  }
+  fitDuaFramesIn(boundPagesContainer);
   updateBoundSpacers();
   pageNum = centerPage;
   updateFloatingFrameBar(centerPage);
   if (scrollToCenter !== false && vScrollWrap && boundSlotH) {
-    setBoundScrollTop((centerPage - 1) * boundSlotH);
+    setBoundScrollTop((centerPage - SLOT_MIN) * boundSlotH);
   }
   fixFirstLineRubClearance();
   schedulePrefetch();
-  store.set(mkey('last-page'), String(centerPage));
+  store.set(mkey('last-page'), String(realPage(centerPage)));
 }
 
 function growBoundWindowStart(newStart) {
@@ -32767,7 +32900,7 @@ function growBoundWindowStart(newStart) {
     newPages.push({ el, p });
   }
   boundPagesContainer.insertBefore(frag, boundTopSpacer.nextSibling);
-  newPages.forEach(({ el }) => fitBoundSlotLater(el));
+  newPages.forEach(({ el, p }) => { if (!isDuaPage(p)) fitBoundSlotLater(el); });
   boundWindowStart = newStart;
 }
 
@@ -32780,7 +32913,7 @@ function growBoundWindowEnd(newEnd) {
     newPages.push({ el, p });
   }
   boundPagesContainer.insertBefore(frag, boundBottomSpacer);
-  newPages.forEach(({ el }) => fitBoundSlotLater(el));
+  newPages.forEach(({ el, p }) => { if (!isDuaPage(p)) fitBoundSlotLater(el); });
   boundWindowEnd = newEnd;
 }
 
@@ -32811,9 +32944,9 @@ function trimBoundWindowEnd(newEnd) {
 function reconcileBoundWindow() {
   const wrap = vScrollWrap;
   if (!wrap || !boundSlotH) return;
-  const currentPage = Math.min(604, Math.max(1, Math.floor(wrap.scrollTop / boundSlotH) + 1));
-  const neededStart = Math.max(1, currentPage - BOUND_WINDOW_RADIUS);
-  const neededEnd = Math.min(604, currentPage + BOUND_WINDOW_RADIUS);
+  const currentPage = Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.floor(wrap.scrollTop / boundSlotH) + SLOT_MIN));
+  const neededStart = Math.max(SLOT_MIN, currentPage - BOUND_WINDOW_RADIUS);
+  const neededEnd = Math.min(SLOT_MAX, currentPage + BOUND_WINDOW_RADIUS);
   if (neededStart < boundWindowStart) growBoundWindowStart(neededStart);
   if (neededEnd > boundWindowEnd) growBoundWindowEnd(neededEnd);
   const trimStart = currentPage - BOUND_WINDOW_RADIUS - BOUND_WINDOW_MARGIN;
@@ -32859,13 +32992,13 @@ function updateBoundCurrentPage() {
   // after every real page - see the spacer-based windowing above), so the
   // last real mounted page is boundWindowEnd itself, not a DOM lookup.
   const atMaxScroll = wrap.scrollTop >= wrap.scrollHeight - wrap.clientHeight - 1;
-  if (atMaxScroll && boundWindowEnd >= 604) {
-    bestPage = 604;
+  if (atMaxScroll && boundWindowEnd >= SLOT_MAX) {
+    bestPage = SLOT_MAX;
   }
-  if (bestPage && bestPage !== pageNum) {
+  if (bestPage !== null && bestPage !== pageNum) {
     pageNum = bestPage;
     clearSearchMatchHighlightIfLeftItsPage();
-    store.set(mkey('last-page'), String(bestPage));
+    store.set(mkey('last-page'), String(realPage(bestPage)));
   }
   let surahOverride = bestSurah;
   if (atMaxScroll) {
@@ -32920,7 +33053,8 @@ function initBoundScrollTracking() {
     if (typeof segGuard === 'function') segGuard();
     updateBoundCurrentPage();
     noteBoundScrollActivity();
-    if (autoPlaying && boundWindowEnd >= 604 &&
+    scheduleCircleWrap(autoPlaying);
+    if (autoPlaying && boundWindowEnd >= SLOT_MAX &&
         (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight) < 2) {
       stopAutoScroll();
     }
@@ -32981,7 +33115,7 @@ function positionBoundScrollWrap() {
 }
 
 function centerOn(n) {
-  n = Math.max(1, Math.min(604, n));
+  n = realPage(Math.round(n) || 0);
   // A search-match highlight is meant to last only as long as the person
   // stays on the page it belongs to (see clearSearchMatchHighlightIfLeftItsPage,
   // used by the scroll-driven page trackers) - centerOn is the other way the
@@ -33156,6 +33290,8 @@ function segIdAtTop(top) {
   }
   if (!pageEl) pageEl = pages[0];
   if (!pageEl) return null;
+  // a prayer page belongs to no surah or juz: nothing to hold it back
+  if (isDuaPage(parseInt(pageEl.dataset.page, 10))) return 'FAR';
   let seg = null;
   for (const el of pageEl.querySelectorAll('.ayah-seg')) {
     const y = yInWrap(el, wrap);
@@ -33298,7 +33434,7 @@ function segGuardShowEnd() {
   const startB = segFind(list, segStartId);
   const endB = list.find((b) => b.y > (startB ? startB.y : wrap.scrollTop + 8)) || null;
   if (endB) showSegPanel('end', endB, startB, wrap, wrap.scrollTop);
-  else if ((freeWindowEnd >= 604)) showSegPanel('end', { s: 115, j: 31, y: wrap.scrollHeight, natural: true }, startB, wrap, wrap.scrollTop);
+  else if ((freeWindowEnd >= SLOT_MAX)) showSegPanel('end', { s: 115, j: 31, y: wrap.scrollHeight, natural: true }, startB, wrap, wrap.scrollTop);
 }
 // التوقف في أواخر السور والأجزاء: on/off (bottom-bar button and التخطيط)
 let segStopOn = store.get('seg-stop') !== '0';
@@ -33947,8 +34083,9 @@ async function actRestore(s) {
     if (sidebar.classList.contains('open')) { closeSidebar(); await actWait(80); }
     if (s.land && !landscapeMode) { enterLandscape(); await actWait(250); }
     // the place in the text
-    const anc = s.anc && s.lay === layoutMode ? s.anc : null;
-    centerOn(anc ? anc.page : (s.p || pageNum));
+    // (a prayer page has no ayah to anchor to: just its page)
+    const anc = s.anc && s.lay === layoutMode && !isDuaPage(s.p) ? s.anc : null;
+    centerOn(anc ? anc.page : (typeof s.p === 'number' ? s.p : pageNum));
     await actWait(180);
     if (anc) { try { const [w, c] = actSegWrapAndBox(); restoreCenterAnchor(w, c, anc); } catch (e) { /* ignore */ } }
     await actWait(60);
@@ -33993,7 +34130,7 @@ async function switchMushaf(id) {
     await actWait(250);
   }
   actCapture(true);
-  store.set(mkey('last-page'), String(pageNum));
+  store.set(mkey('last-page'), String(realPage(pageNum)));
   if (reciting) stopRecitation();
   if (scrollEnabled()) scrollDisable();
   mushafId = id;
@@ -34019,7 +34156,7 @@ async function switchMushaf(id) {
       await voiceWaitLayers(n - 1);
     }
     const n = parseInt(store.get(mkey('last-page')), 10);
-    centerOn(n >= 1 && n <= 604 ? n : 1);
+    centerOn(n >= 0 && n <= 606 ? n : 1);
     setTimeout(() => { actRestoring = false; actCapture(true); }, 400);
   }
   toast(MUSHAF_NAMES[id]);
@@ -34047,7 +34184,7 @@ function khatmaAsk(again) {
 function khatmaToAam() {
   if (mushafId !== 'khatma') return;
   actCapture(true);
-  store.set(mkey('last-page'), String(pageNum));
+  store.set(mkey('last-page'), String(realPage(pageNum)));
   if (reciting) stopRecitation();
   if (scrollEnabled()) scrollDisable();
   mushafId = 'aam';
@@ -34514,7 +34651,7 @@ function segGuard() {
   if (max < min) max = min;
   segLimits = { min, max };
   if (segPassFloor && top >= min) segPassFloor = false;
-  const atNaturalEnd = !endB && (layoutMode === 'free' ? freeWindowEnd : boundWindowEnd) >= 604 &&
+  const atNaturalEnd = !endB && (layoutMode === 'free' ? freeWindowEnd : boundWindowEnd) >= SLOT_MAX &&
     (wrap.scrollHeight - top - wrap.clientHeight) < 2;
   // a few px off the limit (rounding while the pages settle) is corrected
   // quietly; a real push past it stops scrolling and shows the boxes
@@ -34785,7 +34922,7 @@ function isNativelyZoomed() {
 let swipeState = null;
 function boundCurrentPageFromScroll() {
   if (!boundSlotH) return pageNum;
-  return Math.min(604, Math.max(1, Math.round(vScrollWrap.scrollTop / boundSlotH) + 1));
+  return realPage(Math.min(SLOT_MAX, Math.max(SLOT_MIN, Math.round(vScrollWrap.scrollTop / boundSlotH) + SLOT_MIN)));
 }
 function swipeEnsureUnder(dir) {
   const st = swipeState;
@@ -34793,15 +34930,15 @@ function swipeEnsureUnder(dir) {
   if (st.kind === 'free') { freeSwipeEnsureUnder(dir); return; }
   st.dir = dir;
   if (st.under) { st.under.remove(); st.under = null; }
-  const target = st.page + dir;
-  st.target = (target >= 1 && target <= 604) ? target : null;
-  if (!st.target) return;
+  // one circle: after دعاء الختم comes الدعاء قبل التلاوة, and before it دعاء الختم
+  st.target = realPage(st.page + dir);
   let el = boundPagesContainer.querySelector('.vSlot[data-page="' + st.target + '"]');
   if (el) { fitBoundSlotNow(el); el = el.cloneNode(true); }
   else {
     el = buildBoundPageFrameElement(st.target);
     st.overlay.insertBefore(el, st.top);
-    fitLinesInSlot(el.querySelector('.pageLinesX'), st.target);
+    if (isDuaPage(st.target)) fitDuaFramesIn(el.parentNode);
+    else fitLinesInSlot(el.querySelector('.pageLinesX'), st.target);
   }
   el.style.top = '0px';
   st.overlay.insertBefore(el, st.top);
@@ -34859,9 +34996,7 @@ function freeSwipeEnsureUnder(dir) {
   const st = swipeState;
   st.dir = dir;
   if (st.under) { st.under.remove(); st.under = null; }
-  const target = st.page + dir;
-  st.target = (target >= 1 && target <= 604) ? target : null;
-  if (!st.target) return;
+  st.target = realPage(st.page + dir);
   const holder = document.createElement('div');
   // exactly where the page will rest once turned (see renderFreeWindow)
   holder.style.cssText = 'position:absolute;left:' + st.pad + 'px;right:' + st.pad + 'px;top:' + (st.pad - 4) + 'px;';
@@ -34875,7 +35010,7 @@ function swipeMove(dx) {
   if (!st) return;
   const dir = dx > 0 ? 1 : (dx < 0 ? -1 : st.dir);
   if (dir) swipeEnsureUnder(dir);
-  const shown = st.target ? dx : dx * 0.25; // resist past the first / last page
+  const shown = st.target !== null ? dx : dx * 0.25; // resist past the first / last page
   st.top.style.transform = 'translateX(' + shown + 'px)';
   st.samples.push({ t: performance.now(), x: dx });
   if (st.samples.length > 6) st.samples.shift();
@@ -34889,9 +35024,9 @@ function swipeEnd(dx) {
     const a = st.samples[0], b = st.samples[st.samples.length - 1];
     if (b.t > a.t) v = (b.x - a.x) / (b.t - a.t);
   }
-  const complete = st.target && (Math.abs(dx) > st.width * 0.5 || (Math.abs(v) > 0.45 && Math.sign(v) === Math.sign(dx) && Math.abs(dx) > 24));
+  const complete = st.target !== null && (Math.abs(dx) > st.width * 0.5 || (Math.abs(v) > 0.45 && Math.sign(v) === Math.sign(dx) && Math.abs(dx) > 24));
   const endX = complete ? Math.sign(dx) * (st.width + 30) : 0;
-  const shown = st.target ? dx : dx * 0.25;
+  const shown = st.target !== null ? dx : dx * 0.25;
   const dist = Math.abs(endX - shown);
   const ms = Math.max(120, Math.min(280, dist * 0.9));
   st.top.style.transition = 'transform ' + ms + 'ms ease-out';
@@ -34903,8 +35038,10 @@ function swipeEnd(dx) {
       st.overlay.remove();
       return;
     }
-    if (complete) {
-      setBoundScrollTop((st.target - 1) * boundSlotH);
+    if (complete && Math.abs(st.target - st.page) > 1) {
+      renderBoundWindow(st.target); // round the circle
+    } else if (complete) {
+      setBoundScrollTop((st.target - SLOT_MIN) * boundSlotH);
       reconcileBoundWindow();
       updateBoundCurrentPage();
       // the page turned to is fitted before it shows, so nothing moves on it
@@ -36168,7 +36305,7 @@ function renderGuideTab() {
       { h: 'tab_duas', i: ['c_duas'], t: '<b>دعاء</b>: أدعية مأثورة: قبل التلاوة، وبعدها، وفي سجود التلاوة، ودعاء الختم. والنقر على العنوان يُظهر نص الدعاء.' },
       { h: 'tab_surah', i: ['sb_surah_list'], t: '<b>سورة</b>: قائمة السور، وهي ما تُفتح عليه القائمة. في كل سطر: ترتيب السورة، واسمها، وعدد آياتها، ورمز نزولها (مكية أو مدنية)، ورقم صفحتها. والنقر على السورة ينقل إليها. وفي أعلاها حقل للبحث باسم السورة أو ترتيبها.' },
       { h: 'tab_juz', i: ['c_juz'], t: '<b>جزء</b>: الأجزاء الثلاثون ورقم صفحة كل جزء، والنقر ينقل إلى بدايته.' },
-      { h: 'tab_page', i: ['c_page'], t: '<b>صفحة</b>: صفحات المصحف (٦٠٤)، والنقر ينقل إلى الصفحة.' },
+      { h: 'tab_page', i: ['c_page'], t: '<b>صفحة</b>: صفحات المصحف (٦٠٤)، وقبلها صفحة «الدعاء قبل التلاوة»، وبعدها «الدعاء بعد التلاوة» و«دعاء الختم». والنقر ينقل إلى الصفحة. وصفحات الدعاء جزء من المصحف: يُنتقل إليها وعنها بالتمرير وبالتصفح يميناً ويساراً، والمصحف دائري: بعد دعاء الختم يأتي الدعاء قبل التلاوة ثم الصفحة الأولى.' },
       { h: 'tab_bookmarks', t: '<b>محفوظات</b>: ثلاثة أقسام: <b>الصفحات</b> المحفوظة (من علامة الحفظ في الشريط الذهبي)، و<b>الآيات</b> المحفوظة (من نافذة الآية)، و<b>سور وآيات مختارة</b> المحفوظة من «استماع» (▶ للاستماع، و📖 للقراءة). والنقر على المحفوظ يفتحه، وبجانبه زر لحذفه.' },
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
@@ -36793,11 +36930,14 @@ function renderJuzTab() {
 
 function renderPageTab() {
   sidebarBody.innerHTML = '';
-  for (let p = 1; p <= 604; p++) {
+  const order = [DUA_BEFORE];
+  for (let p = 1; p <= 604; p++) order.push(p);
+  order.push(DUA_AFTER, DUA_KHATM);
+  for (const p of order) {
     const row = document.createElement('button');
     row.className = 'surah-row';
     row.dataset.hl = 'p' + p;
-    row.innerHTML = '<span class="nm">صفحة ' + p + '</span>';
+    row.innerHTML = '<span class="nm">' + (isDuaPage(p) ? DUA_PAGE_INFO[p].title : 'صفحة ' + p) + '</span>';
     row.addEventListener('click', () => { if (khatmaAsk(() => row.click())) return; centerOn(p); closeSidebar(); });
     sidebarBody.appendChild(row);
   }
@@ -39159,7 +39299,7 @@ setTimeout(() => {
   const last = store.get(mkey('last-page'));
   if (last) {
     const n = parseInt(last, 10);
-    if (n >= 1 && n <= 604) start = n;
+    if (n >= 0 && n <= 606) start = n;
   }
   centerOn(start);
   initSucceeded = true;
