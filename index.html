@@ -36125,12 +36125,69 @@ function setActiveTab(tab) {
   currentTab = tab;
   document.getElementById('headerSearch').value = '';
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  sbPosHold();
   renderTabContent();
-  // every title opens at the start of its content, not wherever the
-  // previous one was left scrolled to
+  // the other titles open at the start of their content; السور / الأجزاء /
+  // الصفحات open on the current one (marked, in the middle of the list), and
+  // the four reading titles where they were last left (kept across closes)
   sidebarBody.scrollTop = 0;
+  if (tab === 'surah' || tab === 'juz' || tab === 'page') applySidebarCurrentHighlight(true);
+  if (SB_KEEP_TABS.indexOf(tab) !== -1) sbPosRestore(tab);
+  else sbPosHolding = false;
   if (typeof updateResumeBox === 'function') setTimeout(updateResumeBox, 0);
 }
+// ---- the place left in فضل القرآن / إحصائيات / مختصر التجويد / دليل القارئ ----
+// Kept as "which paragraph is at the top, and how far into it", not as a
+// pixel offset, so it still lands on the same words after a change of font
+// size or screen width. Saved a moment after scrolling stops, and when the
+// app goes to the background.
+var SB_KEEP_TABS = ['fadl', 'stats', 'tajweed', 'guide'];
+var sbPosHolding = false, sbPosTimer = null, sbPosRestoreTimer = null;
+function sbPosHold() {
+  sbPosHolding = true;
+  clearTimeout(sbPosTimer);
+  clearTimeout(sbPosRestoreTimer);
+}
+function sbPosItems() {
+  return Array.from(sidebarBody.querySelectorAll(':scope > *:not(.guide-section), .guide-section > *:not(ul), .guide-section li'));
+}
+function sbPosSave() {
+  clearTimeout(sbPosTimer);
+  if (sbPosHolding || SB_KEEP_TABS.indexOf(currentTab) === -1 || !sidebar.classList.contains('open')) return;
+  const items = sbPosItems();
+  if (!items.length) return;
+  const top = sidebarBody.getBoundingClientRect().top;
+  let i = items.findIndex((el) => el.getBoundingClientRect().bottom > top + 4);
+  if (i < 0) i = items.length - 1;
+  const off = Math.max(0, Math.round(top - items[i].getBoundingClientRect().top));
+  store.set('sb-pos-' + currentTab, sidebarBody.scrollTop < 4 ? '' : JSON.stringify({ i: i, o: off }));
+}
+function sbPosApply(tab) {
+  let pos = null;
+  try { pos = JSON.parse(store.get('sb-pos-' + tab) || 'null'); } catch (e) { pos = null; }
+  if (!pos || currentTab !== tab) return;
+  const el = sbPosItems()[pos.i];
+  if (!el) return;
+  const top = sidebarBody.getBoundingClientRect().top;
+  sidebarBody.scrollTop += el.getBoundingClientRect().top - top + (pos.o || 0);
+}
+function sbPosRestore(tab) {
+  sbPosApply(tab);
+  requestAnimationFrame(() => sbPosApply(tab));
+  // once more after the pictures and fonts have settled, unless the reader
+  // has already started scrolling
+  const atSet = sidebarBody.scrollTop;
+  sbPosRestoreTimer = setTimeout(() => {
+    if (Math.abs(sidebarBody.scrollTop - atSet) < 3) sbPosApply(tab);
+    sbPosHolding = false;
+  }, 400);
+}
+sidebarBody.addEventListener('scroll', () => {
+  if (sbPosHolding || SB_KEEP_TABS.indexOf(currentTab) === -1) return;
+  clearTimeout(sbPosTimer);
+  sbPosTimer = setTimeout(sbPosSave, 250);
+}, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) sbPosSave(); });
 // Back from any non-home tab returns straight to the home tab in exactly
 // one step, no matter how many different tabs were visited in between -
 // so only one such layer is ever on the stack at a time, rather than one
@@ -36839,10 +36896,9 @@ function sidebarAbsTop(el) {
   return y;
 }
 // Marks the current row in whichever of السور/الأجزاء/الصفحات is shown and,
-// when asked, scrolls it to the top of the list (right under the sticky
-// surah search box). The last rows of a list can't reach the top - the
-// scroll position simply stops at the end of the list, so they stay where
-// they are with the rest of the list filling the space above them.
+// when asked, scrolls it to the middle of the visible list. The first and
+// last rows of a list can't reach the middle - the scroll position simply
+// stops at the start or end of the list.
 function applySidebarCurrentHighlight(scroll) {
   const body = document.getElementById('sidebarBody');
   if (!body) return;
@@ -36860,7 +36916,12 @@ function applySidebarCurrentHighlight(scroll) {
   // the search box sticks at the very top of the visible list (top:-12px
   // cancels the body's 12px top padding) and keeps its 8px gap below it
   const rowTop = sidebarAbsTop(row) - sidebarAbsTop(body) - body.clientTop;
-  body.scrollTop = Math.max(0, rowTop - (sticky ? sticky.offsetHeight + 8 : 12));
+  // the row sits in the middle of the part of the list that can be seen:
+  // below the sticky search box, above the bottom bar's clearance
+  const visTop = sticky ? sticky.offsetHeight + 8 : 12;
+  const visBottom = body.clientHeight - (parseFloat(body.style.paddingBottom) || 0);
+  const visH = Math.max(row.offsetHeight, visBottom - visTop);
+  body.scrollTop = Math.max(0, rowTop - visTop - (visH - row.offsetHeight) / 2);
 }
 
 function setSidebarColumnLabels(html) {
