@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v180';
+const CACHE_NAME = 'mushaf-cache-v181';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -65,8 +65,8 @@ self.addEventListener('fetch', (event) => {
       const clone = resp.clone();
       return caches.open(CACHE_NAME).then((cache) => cache.match(event.request).then((old) => {
         // The page on screen came from the saved copy and the site now has a
-        // different version: once it's saved, tell the page so it can offer
-        // to switch to it right away (instead of only on the next opening).
+        // different version: once it's saved, tell the page, which switches to it
+        // quietly at a safe moment (see the page's update script).
         const changed = !old || (old.headers.get('etag') || old.headers.get('last-modified') || '') !== (resp.headers.get('etag') || resp.headers.get('last-modified') || '');
         return cache.put(event.request, clone).then(() => {
           if (isPage && servedSaved && changed) {
