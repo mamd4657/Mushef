@@ -907,7 +907,7 @@ body.dark-mode .ayahnum-badge.ayahnum-100{border-top-color:#FF6B5B;}
    Orange = quarters of the juz already completed; gray = quarters not yet
    reached; the square of the quarter that is just starting is gray with a
    orange dot in its middle. See rubGridSvg(). */
-.rubm-box{fill:#F5B700;stroke:#0B2A1E;}
+.rubm-box{fill:url(#rubmGold);stroke:#0B2A1E;}
 .rubm-t{fill:#0B2A1E;}
 .rubgrid8-done{fill:#FFD400;} /* bright golden yellow: far brighter than the gray, so it stands out clearly */
 .rubgrid8-todo{fill:#9A9A9A;}
@@ -27049,7 +27049,10 @@ function rubGridSvg(globalRub, isEnd) {
   const hizb = Math.ceil(globalRub / 4), rub = (globalRub - 1) % 4 + 1, juz = Math.ceil(globalRub / 8);
   const W = 11.6, H = 15.6, FR = 0.9;
   const T = 'font-family="sans-serif" font-weight="900" text-anchor="middle" dominant-baseline="central" class="rubm-t"';
+  // the box in the same gold as the gold bar at the top of the screen
   const svg = '<svg viewBox="0 0 ' + W + ' ' + H + '">' +
+    '<defs><linearGradient id="rubmGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E7C766"/>' +
+    '<stop offset="0.5" stop-color="#F6E7B4"/><stop offset="1" stop-color="#E7C766"/></linearGradient></defs>' +
     '<rect class="rubm-box" x="' + FR / 2 + '" y="' + FR / 2 + '" width="' + (W - FR) + '" height="' + (H - FR) + '" rx="1.2" stroke-width="' + FR + '"/>' +
     // «ربع» up near the top edge (not touching it), leaving a clear gap
     // above the number; both as large as the box allows
