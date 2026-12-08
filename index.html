@@ -907,6 +907,15 @@ body.dark-mode .ayahnum-badge.ayahnum-100{border-top-color:#FF6B5B;}
    Orange = quarters of the juz already completed; gray = quarters not yet
    reached; the square of the quarter that is just starting is gray with a
    orange dot in its middle. See rubGridSvg(). */
+.rubm-on{fill:#FFD400;}
+.rubm-off{fill:#9A9A9A;}
+.rubm-non{fill:#3D2800;}
+.rubm-noff{fill:#FFFFFF;}
+.rubm-t{fill:#3D2800;}
+.rubm-frame{fill:none;stroke:#3D2800;stroke-width:0.7;}
+body.dark-mode .rubm-t{fill:#F2E6C4;}
+body.dark-mode .rubm-frame{stroke:#D8CBAE;}
+body.dark-mode .rubm-off{fill:#7A7A7A;}
 .rubgrid8-done{fill:#FFD400;} /* bright golden yellow: far brighter than the gray, so it stands out clearly */
 .rubgrid8-todo{fill:#9A9A9A;}
 .rubgrid8-dot{stroke:#3D2800;}
@@ -27040,65 +27049,35 @@ const SAJDAH_MARK_SVG = '<span class="sajdah-mark" title="موضع سجدة"><sv
 // left column its second (rub' 5-8), matching how the two hizb of a juz are
 // read in order right-to-left/top-to-bottom, same as the running text itself.
 function rubGridSvg(globalRub, isEnd) {
-  // Squares are numbered 1-8 in reading order: the RIGHT column is the juz's
-  // first hizb, filled from its BOTTOM square (quarter 1) up to its top
-  // (quarter 4); then the LEFT column, its second hizb, again bottom (5) to
-  // top (8).
-  //  - start mark (after the number of the ayah before the quarter): squares
-  //    of completed quarters white, this quarter's square gray with a white
-  //    dot in its middle, the rest gray;
-  //  - end mark (isEnd: just before the number of the quarter's last ayah):
-  //    this quarter's square and all before it white, the rest gray - so the
-  //    end of a juz's first hizb is 4 white (right) + 4 gray (left), and the
-  //    end of a juz is all 8 white.
-  const k = ((globalRub - 1) % 8) + 1; // this quarter's position in its juz, 1-8
-  // Two columns with a small gap between them (left open, so the page shows
-  // through), joined by one thicker black frame across the top and bottom
-  // (see below), with thin black
-  // lines splitting it into its 4 squares. A column is CW wide - a square's
-  // inside stays about as wide as it is tall - and the whole mark is
-  // VB_W x 18 (see the .rubgrid8 width).
-  const FR = 0.9, LN = 0.65; // frame / inner-line thickness (viewBox units)
-  const CW = 5.2, GAP = 1.2, VB_W = CW * 2 + GAP;
-  const fills = [];
-  for (let c = 1; c <= 8; c++) {
-    const x = c <= 4 ? CW + GAP : 0;          // right column = quarters 1-4
-    const y = 18 - ((c - 1) % 4 + 1) * 4.5;   // bottom row first
-    if (c < k || (isEnd && c === k)) {
-      fills.push('<rect class="rubgrid8-done" x="' + x + '" y="' + y + '" width="' + CW + '" height="4.5"/>');
-    } else if (c === k) {
-      // the quarter just starting: gray like the ones not reached yet, with
-      // a white dot in the middle of its VISIBLE inside (between the black
-      // lines - the outer frame is thicker than the inner lines), gray
-      // showing all round it
-      const top = y + (y === 0 ? FR : LN / 2);
-      const bottom = y + 4.5 - (y + 4.5 === 18 ? FR : LN / 2);
-      const cx = x + CW / 2, cy = (top + bottom) / 2;
-      const rad = Math.min(CW, bottom - top) * 0.4;
-      fills.push('<rect class="rubgrid8-todo" x="' + x + '" y="' + y + '" width="' + CW + '" height="4.5"/>');
-      // a thin black ring round the dot, drawn inside the dot's own area
-      // (the radius less half the ring), so the gray round it stays as it was
-      const ring = 0.3;
-      fills.push('<circle class="rubgrid8-done rubgrid8-dot" stroke-width="' + ring + '" cx="' + cx + '" cy="' + cy.toFixed(3) + '" r="' + (rad - ring / 2).toFixed(3) + '"/>');
-    } else {
-      fills.push('<rect class="rubgrid8-todo" x="' + x + '" y="' + y + '" width="' + CW + '" height="4.5"/>');
-    }
-  }
-  const R = CW + GAP; // the right column's left edge
-  const lines = '<path class="rubgrid8-line" d="M0 4.5H' + CW + 'M0 9H' + CW + 'M0 13.5H' + CW +
-    'M' + R + ' 4.5H' + VB_W + 'M' + R + ' 9H' + VB_W + 'M' + R + ' 13.5H' + VB_W + '"/>' +
-    // one frame around the whole mark (the juz), its top and bottom running
-    // across the gap; the gap itself stays open between the two columns'
-    // inner sides (the two hizb)
-    '<rect class="rubgrid8-frame" x="' + FR / 2 + '" y="' + FR / 2 + '" width="' + (VB_W - FR) + '" height="' + (18 - FR) + '"/>' +
-    '<path class="rubgrid8-frame" d="M' + (CW - FR / 2) + ' 0V18M' + (R + FR / 2) + ' 0V18"/>';
-  const title = (isEnd ? 'نهاية' : 'بداية') + ' الربع ' + toArabicDigits(k <= 4 ? k : k - 4) +
-    ' من الحزب ' + (k <= 4 ? 'الأول' : 'الثاني') + ' في الجزء';
-  // data-rub (start marks only) carries the quarter's true global index
-  // (1-240) - it's what lets the floating bar's juz/hizb/rub display be driven
-  // by exactly where the mark sits on screen (see findCurrentRubIndex).
-  return '<span class="rubgrid8' + (isEnd ? ' rubgrid8-end' : '') + '"' + (isEnd ? '' : ' data-rub="' + globalRub + '"') +
-    ' title="' + title + '"><svg viewBox="0 0 ' + VB_W + ' 18">' + fills.join('') + lines + '</svg></span>';
+  // The quarter mark, only where a quarter begins (isEnd marks are no longer
+  // drawn). One frame, the size the old mark had, in three equal rows and
+  // two equal columns:
+  //   top:    «ر» (right) and the quarter's number in its hizb, 1-4 (left)
+  //   middle: two boxes with the juz's two hizb numbers - the right one (its
+  //           first hizb) gold; the left one (its second) gray until the
+  //           reading reaches it, then gold too
+  //   bottom: «ج» (right) and the juz number (left)
+  if (isEnd) return '';
+  const juz = Math.ceil(globalRub / 8), hizb = Math.ceil(globalRub / 4), rub = (globalRub - 1) % 4 + 1;
+  const h1 = juz * 2 - 1, h2 = juz * 2, second = hizb === h2;
+  const W = 11.6, CW = W / 2, FR = 0.7;
+  const T = 'font-family="sans-serif" font-weight="800" text-anchor="middle" dominant-baseline="central"';
+  const cell = (x, n, on) => '<rect class="rubm-' + (on ? 'on' : 'off') + '" x="' + x + '" y="6" width="' + CW + '" height="6"/>' +
+    '<text class="rubm-n' + (on ? 'on' : 'off') + '" x="' + (x + CW / 2) + '" y="9.15" font-size="' + (n > 9 ? 4.5 : 5.2) + '" ' + T + '>' + toArabicDigits(n) + '</text>';
+  const txt = (x, y, str, fs) => '<text class="rubm-t" x="' + x + '" y="' + y + '" font-size="' + fs + '" ' + T + '>' + str + '</text>';
+  const svg = '<svg viewBox="0 0 ' + W + ' 18">' +
+    txt(CW * 1.5, 3.2, 'ر', 5) + txt(CW / 2, 3.2, toArabicDigits(rub), 5) +
+    cell(CW, h1, true) + cell(0, h2, second) +
+    txt(CW * 1.5, 14.8, 'ج', 5) + txt(CW / 2, 14.8, toArabicDigits(juz), juz > 9 ? 4.5 : 5) +
+    // the one frame round it all, the two lines above and below the boxes,
+    // and the line between the boxes
+    '<rect class="rubm-frame" x="' + FR / 2 + '" y="' + FR / 2 + '" width="' + (W - FR) + '" height="' + (18 - FR) + '"/>' +
+    '<path class="rubm-frame" d="M0 6H' + W + 'M0 12H' + W + 'M' + CW + ' 6V12"/></svg>';
+  const title = 'الربع ' + toArabicDigits(rub) + ' من الحزب ' + toArabicDigits(hizb) + '، الجزء ' + toArabicDigits(juz);
+  // data-rub carries the quarter's true global index (1-240) - it's what lets
+  // the floating bar's juz/hizb/rub display be driven by exactly where the
+  // mark sits on screen (see findCurrentRubIndex).
+  return '<span class="rubgrid8" data-rub="' + globalRub + '" title="' + title + '">' + svg + '</span>';
 }
 function rubGridSvgAbs(globalRub) {
   // Same grid, absolutely positioned - used where the rub' start coincides
@@ -36336,7 +36315,7 @@ function renderGuideTab() {
       'أثناء التلاوة تُظلَّل الآية المقروءة وتبقى في أعلى النص. ولا يعمل الشريطان معاً. ويمكن سحب الشريط إلى الأسفل ليغطي الشريط السفلي، وإلى الأعلى ليعود. والرجوع يوقف التلاوة أولاً، ثم يُخفي الشريط في المرة التالية.',
       { i: ['fab_scroll_recite'], t: '<b>سرعة التلاوة</b>: ما دام أحد الشريطين ظاهراً يصير زرا (−) و(+) في الشريط السفلي لإبطاء التلاوة وتسريعها، لأي قارئ، ويظهر تحت السهم رقم سرعتها باللون الذهبي (١٫٠ العادية، من ٠٫٥ إلى ٢٫٠). وإذا أُخفي الشريط عادا للتمرير.' },
       { i: ['g_circle_on'], t: '<b>قراءة الكلمات كلمة كلمة</b> (للتعلّم): تُفعَّل بالنقر على دائرة رقم الصفحة. وهي مفعّلة: انقر أي كلمة فتتلوّن وتُقرأ بصوت القارئ، والكلمات المنقورة متتابعة تُقرأ معاً. ولا يفتح النقر على الكلمات نافذة الآية أثناءها، أما رقم الآية فيفتحها. وإعداداتها في «التخطيط».' },
-      { t: '<b>علامة الربع</b> ' + rubGridSvg(3) + ' ' + rubGridSvg(3, true) + ': مستطيل فيه ثمانية مربعات هي أرباع الجزء: العمود الأيمن للحزب الأول من الجزء، والأيسر للحزب الثاني، ويُعدّ كل عمود من الأسفل إلى الأعلى (الربع الأول ثم الثاني ثم الثالث ثم الرابع). الأصفر أرباع تمّت، والرمادي أرباع لم تأتِ بعد، ومربع الربع الذي يبدأ رمادي في وسطه دائرة صفراء.' },
+      { t: '<b>علامة الربع</b> ' + rubGridSvg(31) + ': في بداية كل ربع، داخل إطار واحد بثلاثة صفوف: في الأعلى «ر» ورقم الربع في حزبه (١–٤)، وفي الوسط مربعان فيهما رقما حزبي الجزء: الأيمن للحزب الأول وهو ذهبي، والأيسر للحزب الثاني رمادي حتى تصل إليه فيصير ذهبياً أيضاً، وفي الأسفل «ج» ورقم الجزء. في المثال: الربع ٣ من الحزب ٨، الجزء ٤.' },
       'تظهر العلامة في بداية كل ربع بعد رقم الآية التي قبله، وفي نهايته قبل رقم آيته الأخيرة. ففي المثالين السابقين: بداية الربع الثالث من الحزب الأول (يمين)، ثم نهايته (يسار).',
       { i: ['t_50', 't_100'], t: '<b>الخمسينات والمئات</b>: الآية التي ترتيبها من أول المصحف خمسون أو مضاعفاتها تحت رقمها خط أحمر، وما كان مئة أو مضاعفاتها فوق رقمه خط ثانٍ؛ ليسهل على من يقرأ ورداً يومياً بمقدار خمسين آية أو مئة.' },
       { t: '<b>سجدات العزائم</b> ' + SAJDAH_MARK_SVG + ': في أربع آيات سجدة تلاوة واجبة، عليها خط فوق ذكر السجود وهذه العلامة قبل رقم الآية: السجدة ١٥، وفصلت ٣٧، والنجم ٦٢، والعلق ١٩. وفي المصحف أحد عشر موضعاً آخر للسجود مستحب غير واجب. وفي عنوان «دعاء» ما يقال في سجود التلاوة.' },
