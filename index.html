@@ -453,6 +453,7 @@ body.bound-fit #boundPagesContainer .vSlot.dua-slot .page-frame,body.bound-fit #
 .dua-page .dua-intro{font-size:.78em;margin:.2em 0 .45em;}
 .dua-page .dua-text{font-size:1em;margin:0 0 .4em;line-height:1.95;}
 .free-dua-page .duaPageInner{padding:22px 14px 26px;}
+body:not(.bound-fit) .dua-slot .duaPageInner{justify-content:flex-start;padding-top:22px;} /* tall scrolling pages (landscape): the prayer starts at the top */
 body.dark-mode .dua-page .duaPageTitle{color:#E8B84B;}
 #floatingFrameBar .fbDuaTitle{display:block;text-align:center;font-family:sans-serif;font-weight:800;font-size:22px;line-height:1.5;color:#3D2E1C;padding:2px 8px;}
 body.dark-mode #floatingFrameBar .fbDuaTitle{color:#F6EFDC;}
@@ -26853,6 +26854,7 @@ function reflowBoundLayout() {
   fixFirstLineRubClearance();
 }
 
+let pendingWasBoundFit = true;
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   // Snapshot whichever anchor is live RIGHT NOW, on this very first event of
@@ -26871,6 +26873,7 @@ window.addEventListener('resize', () => {
   if (!resizeTimer) {
     pendingFreeRestoreAnchor = freeCenterAnchor;
     pendingBoundRestoreAnchor = boundCenterAnchor;
+    pendingWasBoundFit = document.body.classList.contains('bound-fit');
   }
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
@@ -26895,6 +26898,15 @@ window.addEventListener('resize', () => {
       if (vScrollWrap && pendingBoundRestoreAnchor) {
         boundSuppressScrollTracking = true;
         restoreCenterAnchor(vScrollWrap, boundPagesContainer, pendingBoundRestoreAnchor);
+        // back from a phone held sideways (scrolling width-sized pages) to
+        // whole pages on screen: show whole the page that line is on
+        if (!pendingWasBoundFit && document.body.classList.contains('bound-fit') && boundSlotH) {
+          const a = pendingBoundRestoreAnchor;
+          const seg = boundPagesContainer.querySelector('.ayah-seg[data-surah="' + a.surah + '"][data-ayah="' + a.ayah + '"]');
+          const fr = seg && seg.closest('[data-page]');
+          const pg = fr ? parseInt(fr.dataset.page, 10) : a.page;
+          if (!isNaN(pg)) { setBoundScrollTop((pg - SLOT_MIN) * boundSlotH); pageNum = pg; }
+        }
         requestAnimationFrame(() => { boundSuppressScrollTracking = false; updateBoundCurrentPage(); });
       }
     } else if (layoutMode === 'free') {
@@ -33053,10 +33065,21 @@ function applyBoundGeometry() {
   if (!wrap.offsetWidth || wrap.clientWidth < 40) return false;
   const ae = document.activeElement;
   if (boundRowH && ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return false;
-  document.body.classList.add('bound-fit');
   const V = Math.floor(wrap.clientHeight);
   if (!V) return false;
   const rowH = (V - 6 - 12) / 15; // slot padding 3+3, frame border 2+2 + padding 4+4
+  // A phone turned on its side (in the browser, or an iPhone, which turns the
+  // installed app too): the screen is so short that a whole page squeezed
+  // into it had text a few px high, stretched across the width. Like the
+  // app's own landscape mode, it keeps the width-sized pages that scroll.
+  // (Portrait phones and tablets get rows well above this.)
+  if (rowH < 18) {
+    if (!boundRowH && !document.body.classList.contains('bound-fit')) return false;
+    boundRowH = 0;
+    document.body.classList.remove('bound-fit');
+    return true;
+  }
+  document.body.classList.add('bound-fit');
   const changed = Math.abs(V - boundSlotH) > 0.5 || Math.abs(rowH - boundRowH) > 0.05;
   boundPagesContainer.style.setProperty('--slotH', V + 'px');
   boundPagesContainer.style.setProperty('--rowH', rowH + 'px');
@@ -33082,7 +33105,10 @@ function positionBoundScrollWrap() {
   const bodyHeight = landscapeMode ? vp.w : vp.h;
   wrap.style.bottom = 'auto';
   wrap.style.height = Math.max(0, bodyHeight - top - 4 - fabH - (layoutMode === 'free' ? segShrink : 0)) + 'px';
+  const keepPage = pageNum;
   if (applyBoundGeometry() && boundPagesContainer.querySelector('.vSlot') && typeof reflowBoundLayout === 'function') {
+    // the page being read stays the one shown, whatever the slot size was
+    pageNum = keepPage;
     reflowBoundLayout();
   }
 }
