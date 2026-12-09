@@ -27054,7 +27054,7 @@ function rubGridSvg(globalRub, isEnd) {
   // one flat gold (the gold bar's darker shade, no lighter middle); in a
   // juz's first hizb (odd hizb) the lower half, the one with the number, is
   // white - in its second (even) hizb the whole box stays gold
-  const x0 = FR / 2, y0 = FR / 2, x1 = W - FR / 2, y1 = H - FR / 2, RX = 1.2, MID = 7.6;
+  const x0 = FR / 2, y0 = FR / 2, x1 = W - FR / 2, y1 = H - FR / 2, RX = 1.2, MID = H / 2; // the split exactly halfway down
   const lowerWhite = hizb % 2 === 1
     ? '<path class="rubm-low" d="M' + x0 + ' ' + MID + 'H' + x1 + 'V' + (y1 - RX) + 'A' + RX + ' ' + RX + ' 0 0 1 ' + (x1 - RX) + ' ' + y1 +
       'H' + (x0 + RX) + 'A' + RX + ' ' + RX + ' 0 0 1 ' + x0 + ' ' + (y1 - RX) + 'Z"/>'
@@ -27063,10 +27063,11 @@ function rubGridSvg(globalRub, isEnd) {
     '<rect class="rubm-fill" x="' + x0 + '" y="' + y0 + '" width="' + (W - FR) + '" height="' + (H - FR) + '" rx="' + RX + '"/>' +
     lowerWhite +
     '<rect class="rubm-box" x="' + x0 + '" y="' + y0 + '" width="' + (W - FR) + '" height="' + (H - FR) + '" rx="' + RX + '" stroke-width="' + FR + '"/>' +
-    // «ربع» up near the top edge (not touching it), leaving a clear gap
-    // above the number; both as large as the box allows
-    '<text x="' + W / 2 + '" y="3.8" font-size="6.3" ' + T + '>ربع</text>' +
-    '<text x="' + W / 2 + '" y="11.7" font-size="7.8" ' + T + '>' + toArabicDigits(rub) + '</text></svg>';
+    // «ربع» in the top half and the number in the bottom one, each the same
+    // distance (about 0.8) from the halfway line - placed by their ink, not
+    // by their text boxes - and both as large as the box allows
+    '<text x="' + W / 2 + '" y="2.65" font-size="7.2" ' + T + '>ربع</text>' +
+    '<text x="' + W / 2 + '" y="11" font-size="7.8" ' + T + '>' + toArabicDigits(rub) + '</text></svg>';
   const title = 'الربع ' + toArabicDigits(rub) + ' من الحزب ' + toArabicDigits(hizb) + '، الجزء ' + toArabicDigits(juz);
   // data-rub carries the quarter's true global index (1-240) - it's what lets
   // the floating bar's juz/hizb/rub display be driven by exactly where the
