@@ -39686,18 +39686,11 @@ function renderShareTab() {
       return { left, right, top, bottom, width: right - left, height: bottom - top };
     };
   }
-  function processPara(para) {
-    removeInsertedKashida(para);
-    const cs = getComputedStyle(para);
-    const fontPx = parseFloat(cs.fontSize) || 24;
-    const avail = para.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
-    if (!avail) return;
-    const heightBefore = para.offsetHeight;
-    para.style.textAlign = 'right';
-    para.style.textAlignLast = 'right';
-    const toLocal = toLocalFactory();
+  // Words (and ayah numbers etc.) of a paragraph grouped into its lines, as
+  // laid out right now - in reading order.
+  function measureLines(para, fontPx, toLocal) {
     const range = document.createRange();
-    const items = []; // {words?, rect}
+    const items = [];
     kashidaTextNodes(para).forEach((node) => {
       const v = node.nodeValue;
       const re = /\S+/g; let m;
@@ -39709,10 +39702,8 @@ function renderShareTab() {
       }
     });
     para.querySelectorAll('.ayahnum, .ayahnum-badge, .rubgrid8, .rubmark, .sajdah-mark, .divine-name').forEach((el) => {
-      const r = el.getBoundingClientRect(); if (r.width || r.height) items.push({ rect: toLocal(r) });
+      const r = el.getBoundingClientRect(); if (r.width || r.height) items.push({ el, rect: toLocal(r) });
     });
-    if (!items.length) { para.style.textAlign = ''; para.style.textAlignLast = ''; return; }
-    // group into lines by vertical centre
     items.sort((a, b) => (a.rect.top + a.rect.bottom) - (b.rect.top + b.rect.bottom));
     const lines = [];
     const tol = fontPx * 0.6;
@@ -39722,77 +39713,161 @@ function renderShareTab() {
       if (L && Math.abs(cy - L.cy) < tol) { L.items.push(it); L.left = Math.min(L.left, it.rect.left); L.right = Math.max(L.right, it.rect.right); }
       else lines.push({ cy, items: [it], left: it.rect.left, right: it.rect.right });
     });
-    const probe = document.createElement('span');
-    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;';
-    probe.textContent = '\u0628' + '\u0640'.repeat(20) + '\u0628';
-    para.appendChild(probe);
-    const w20 = probe.offsetWidth;
-    probe.textContent = '\u0628\u0628';
-    const w0 = probe.offsetWidth;
-    probe.remove();
-    const tw = Math.max(1, (w20 - w0) / 20 || textWidth('\u0640', fontPx));
-    const scale = para.__kxScale || 0.97;
-    const inserts = new Map(); // node -> [{idx, c}]
-    lines.slice(0, -1).forEach((L) => {
-      const gap = avail - (L.right - L.left);
-      let k = Math.floor((gap - 2) / tw * scale);
-      if (k <= 0) return;
-      // candidate joints per word on this line, last joint first
-      const words = [];
-      L.items.forEach((it) => {
-        if (!it.node || it.wrapped || JALALA_FORMS.has(stripForDivineMatch(it.word))) return;
-        const w = it.word, base = [];
-        for (let i = 0; i < w.length; i++) if (KASHIDA_LETTER_RE.test(w[i])) base.push(i);
-        const pts = [];
-        for (let b = 1; b < base.length; b++) {
-          const pc = w[base[b - 1]], cc = w[base[b]];
-          if (NON_CONNECTORS.has(pc) || pc === 'ـ' || cc === 'ء') continue;
-          if (pc === 'ل' && KASHIDA_ALEFS.has(cc)) continue;
-          if (cc === 'ل' && b + 1 < base.length && KASHIDA_ALEFS.has(w[base[b + 1]])) continue;
-          if (/[ٰٓ]/.test(w.slice(base[b - 1] + 1, base[b]))) continue;
-          pts.push({ node: it.node, idx: it.start + base[b] });
+    return lines;
+  }
+  // Where a word may take kashida: between two joined letters - never in
+  // لفظ الجلالة, never between lam and alef (nor right before such a lam),
+  // never after a maddah, never between words. Each word's
+  // list runs from its last joint backwards.
+  function wordJoints(it) {
+    if (!it.node || it.wrapped || JALALA_FORMS.has(stripForDivineMatch(it.word))) return null;
+    const w = it.word, base = [];
+    for (let i = 0; i < w.length; i++) if (KASHIDA_LETTER_RE.test(w[i])) base.push(i);
+    const pts = [];
+    for (let b = 1; b < base.length; b++) {
+      const pc = w[base[b - 1]], cc = w[base[b]];
+      if (NON_CONNECTORS.has(pc) || pc === 'ـ' || cc === 'ء') continue;
+      if (pc === 'ل' && KASHIDA_ALEFS.has(cc)) continue;
+      if (cc === 'ل' && b + 1 < base.length && KASHIDA_ALEFS.has(w[base[b + 1]])) continue;
+      // (a small alef ٰ on the letter before is fine - it stays on that
+      // letter; only a maddah ٓ there is avoided)
+      if (/ٓ/.test(w.slice(base[b - 1] + 1, base[b]))) continue;
+      pts.push({ node: it.node, idx: it.start + base[b] });
+    }
+    return pts.length ? pts.reverse() : null;
+  }
+  // Spread k kashidas over a line: one per word in turn (each word using
+  // its joints in turn), so they're shared out across the words and the
+  // joints rather than piled into one place; at most `perJoint` on a joint.
+  function spread(words, k, plan, perJoint) {
+    let round = 0;
+    while (k > 0 && round < 200) {
+      let placed = false;
+      for (const pts of words) {
+        if (k <= 0) break;
+        // this word's next joint that still has room
+        for (let t = 0; t < pts.length; t++) {
+          const pt = pts[(round + t) % pts.length];
+          if ((plan.get(pt) || 0) < perJoint) { plan.set(pt, (plan.get(pt) || 0) + 1); k--; placed = true; break; }
         }
-        if (pts.length) words.push(pts.reverse());
-      });
-      if (!words.length) return;
-      const plan = new Map();
-      let round = 0;
-      while (k > 0 && round < 40) {
-        let placed = false;
-        for (const pts of words) {
-          if (k <= 0) break;
-          if (round >= pts.length * 6) continue;
-          const pt = pts[round % pts.length];
-          plan.set(pt, (plan.get(pt) || 0) + 1); k--; placed = true;
-        }
-        if (!placed) break;
-        round++;
       }
-      plan.forEach((c, pt) => {
-        if (!inserts.has(pt.node)) inserts.set(pt.node, []);
-        inserts.get(pt.node).push({ idx: pt.idx, c });
-      });
-    });
+      if (!placed) break;
+      round++;
+    }
+    return k;
+  }
+  // How a line's leftover width is taken up, in this order:
+  //  1. kashida, up to two on any one joint, shared over the words;
+  //  2. then the spaces between words, each at most doubled (one more
+  //     space's width) - never three spaces;
+  //  3. what is still left goes into more kashida (a third and more on a
+  //     joint), shared out the same way.
+  // (Before any of that the browser has already pulled up every word that
+  // fits from the next line.) `factor` < 1 when a line has to be trimmed
+  // because the kashida made a word drop to the next line.
+  function planLine(L, avail, tw, spaceW, factor) {
+    const plan = new Map();
+    const words = [];
+    L.items.forEach((it) => { const pts = wordJoints(it); if (pts) words.push(pts); });
+    if (!words.length) return plan;
+    let gap = (avail - (L.right - L.left)) * factor - 2;
+    if (gap <= tw) return plan;
+    const nGaps = Math.max(0, L.items.length - 1);
+    const joints = words.reduce((n, p) => n + p.length, 0);
+    const k1 = Math.min(Math.floor(gap / tw), joints * 2);
+    const left1 = spread(words, k1, plan, 2);
+    gap -= (k1 - left1) * tw;
+    gap -= Math.min(gap, nGaps * spaceW); // the spaces' share
+    if (gap > tw) spread(words, Math.floor(gap / tw), plan, 40);
+    return plan;
+  }
+  function applyPlans(plans) {
+    const inserts = new Map(); // node -> [{idx, c}] (idx in the text without kashida)
+    plans.forEach((plan) => plan.forEach((c, pt) => {
+      if (!inserts.has(pt.node)) inserts.set(pt.node, []);
+      inserts.get(pt.node).push({ idx: pt.idx, c });
+    }));
     inserts.forEach((list, node) => {
       let v = node.nodeValue;
       list.sort((a, b) => b.idx - a.idx).forEach(({ idx, c }) => { v = v.slice(0, idx) + 'ـ'.repeat(c) + v.slice(idx); });
       node.nodeValue = v;
     });
-    para.style.textAlign = '';
-    para.style.textAlignLast = '';
-    para.dataset.kx = Math.round(avail) + '|' + fontPx;
+    return inserts;
   }
-  // A line that re-broke means a little too much went in: try again with
-  // less (never all-or-nothing for the whole paragraph).
-  function processParaSafely(para) {
+  // Where an item of the original text now is, and its rectangle, once the
+  // kashida have gone in (they shift the offsets in their text node).
+  function itemRectNow(it, inserts, toLocal, range) {
+    if (!it.node) return it.el ? toLocal(it.el.getBoundingClientRect()) : it.rect;
+    const list = inserts.get(it.node) || [];
+    let before = 0, inside = 0;
+    const end = it.start + it.word.length;
+    list.forEach(({ idx, c }) => { if (idx < it.start) before += c; else if (idx < end) inside += c; });
+    const s0 = it.start + before;
+    range.setStart(it.node, s0); range.setEnd(it.node, s0 + it.word.length + inside);
+    const rs = range.getClientRects();
+    return rs.length ? toLocal(rs[rs.length - 1]) : null;
+  }
+  function processPara(para) {
     removeInsertedKashida(para);
-    const h0 = para.offsetHeight;
-    for (const scale of [0.97, 0.85, 0.7, 0.5]) {
-      para.__kxScale = scale;
-      processPara(para);
-      if (Math.abs(para.offsetHeight - h0) <= 1) return;
+    const cs = getComputedStyle(para);
+    const fontPx = parseFloat(cs.fontSize) || 24;
+    const avail = para.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    if (!avail) return;
+    para.style.textAlign = 'right';
+    para.style.textAlignLast = 'right';
+    try {
+      const toLocal = toLocalFactory();
+      const lines = measureLines(para, fontPx, toLocal);
+      if (lines.length < 2) return;
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;';
+      probe.textContent = 'ب' + 'ـ'.repeat(20) + 'ب';
+      para.appendChild(probe);
+      const w20 = probe.offsetWidth;
+      probe.textContent = 'بب';
+      const w0 = probe.offsetWidth;
+      probe.textContent = 'ب ب';
+      const w1 = probe.offsetWidth;
+      probe.remove();
+      const tw = Math.max(1, (w20 - w0) / 20 || textWidth('ـ', fontPx));
+      const spaceW = Math.max(1, w1 - w0);
+      // every line but the paragraph's last; each line's first and last item
+      // (by position: rightmost and leftmost) tell whether it still holds together
+      const work = lines.slice(0, -1).map((L) => {
+        const byX = L.items.slice().sort((p, q) => q.rect.right - p.rect.right);
+        return { L, first: byX[0], last: byX[byX.length - 1], factor: 0.98 };
+      });
+      const range = document.createRange();
+      const tol = fontPx * 0.6;
+      // Put the kashida in; if a line's last word was pushed down to the next
+      // line (this phone's font drew the tatweel a little wider than
+      // measured), trim just that line and try again - the others keep theirs.
+      // (A line after one that broke may break only because of it, so only
+      // the first of a run of broken lines is trimmed each time.)
+      for (let attempt = 0; attempt < 60; attempt++) {
+        removeInsertedKashida(para);
+        const inserts = applyPlans(work.map((w) => (w.factor > 0.05 ? planLine(w.L, avail, tw, spaceW, w.factor) : new Map())));
+        let anyBad = false, prevBad = false;
+        const toTrim = [];
+        work.forEach((w) => {
+          const a = itemRectNow(w.first, inserts, toLocal, range), z = itemRectNow(w.last, inserts, toLocal, range);
+          const bad = !a || !z || Math.abs((a.top + a.bottom) / 2 - (z.top + z.bottom) / 2) > tol;
+          if (bad) { anyBad = true; if (!prevBad) toTrim.push(w); }
+          prevBad = bad;
+        });
+        if (!anyBad) break;
+        toTrim.forEach((w) => { w.factor = w.factor > 0.5 ? w.factor - 0.04 : w.factor * 0.6; });
+        if (attempt === 59) removeInsertedKashida(para);
+      }
+      para.dataset.kx = Math.round(avail) + '|' + fontPx;
+    } finally {
+      para.style.textAlign = '';
+      para.style.textAlignLast = '';
     }
-    removeInsertedKashida(para);
+  }
+  // kept for the callers below
+  function processParaSafely(para) {
+    processPara(para);
   }
   const pending = new Set();
   let raf = 0;
