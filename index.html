@@ -29003,6 +29003,112 @@ const SURAH_BAR_LEAD_PX = 1.5 * 96 / 25.4;
 // transform-independent) plus bar.offsetHeight (a layout-box measurement,
 // also transform-independent) sidesteps the whole issue and works
 // identically in portrait and landscape.
+// ---- reopening the app at the exact line the reader left (free layout) ----
+// The first line showing under the gold bar is remembered (per mushaf):
+// which ayah fragment it starts in and which word of it begins that line.
+// When the app is opened again, that line is put back right under the bar -
+// not just the top of its page. Words are counted (not letters), so the
+// kashida a line gets doesn't throw it off, and it holds after a change of
+// font size too.
+function freeSegWords(seg, cb) {
+  const walker = document.createTreeWalker(seg, NodeFilter.SHOW_TEXT);
+  let node, wi = 0;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement && node.parentElement.closest('.ayahnum, .rubgrid8, .sajdah-mark')) continue;
+    const re = /\S+/g; let m;
+    while ((m = re.exec(node.nodeValue))) {
+      if (cb(node, m.index, m[0].length, wi)) return true;
+      wi++;
+    }
+  }
+  return false;
+}
+function rangeRectLocal(range) {
+  const rs = range.getClientRects();
+  return rs.length ? localRect({ getBoundingClientRect: () => rs[0] }) : null;
+}
+function freeTopLineAnchor() {
+  if (layoutMode !== 'free') return null;
+  const wrap = document.getElementById('freeScrollWrap');
+  const container = document.getElementById('freePagesContainer');
+  if (!wrap || !container || !wrap.clientHeight) return null;
+  const topY = floatingBarBottomLocalY() + 2;
+  const range = document.createRange();
+  for (let p = pageNum - 1; p <= pageNum + 1; p++) {
+    const frame = container.querySelector('[data-page="' + p + '"]');
+    if (!frame) continue;
+    for (const seg of frame.querySelectorAll('.ayah-seg[data-surah][data-ayah]')) {
+      if (localRect(seg).bottom <= topY) continue;
+      let found = null;
+      freeSegWords(seg, (node, i, len, wi) => {
+        range.setStart(node, i); range.setEnd(node, i + len);
+        const r = rangeRectLocal(range);
+        if (r && (r.top + r.bottom) / 2 > topY) { found = wi; return true; }
+        return false;
+      });
+      if (found !== null) {
+        const same = [...frame.querySelectorAll('.ayah-seg[data-surah="' + seg.dataset.surah + '"][data-ayah="' + seg.dataset.ayah + '"]')];
+        return { s: seg.dataset.surah, a: seg.dataset.ayah, o: same.indexOf(seg), w: found, p };
+      }
+    }
+  }
+  return null;
+}
+// while the opening position is still being put back, the shifting view
+// mustn't overwrite what is remembered
+let freeTopRestoring = false;
+let freeTopSegId = null; // the surah-stop stretch of the line being put back
+function saveFreeTopLine() {
+  if (freeTopRestoring) return;
+  try {
+    const a = freeTopLineAnchor();
+    if (a && realPage(a.p) === a.p) store.set(mkey('last-line'), JSON.stringify(a));
+  } catch (e) { /* not essential */ }
+}
+let saveFreeTopLineTimer = null;
+function saveFreeTopLineSoon() {
+  if (saveFreeTopLineTimer) clearTimeout(saveFreeTopLineTimer);
+  saveFreeTopLineTimer = setTimeout(() => { saveFreeTopLineTimer = null; saveFreeTopLine(); }, 500);
+}
+// Put the remembered line right under the gold bar; true if it could.
+function restoreFreeTopLine() {
+  if (layoutMode !== 'free') return false;
+  let a = null;
+  try { a = JSON.parse(store.get(mkey('last-line')) || 'null'); } catch (e) { a = null; }
+  if (!a || Math.abs(a.p - pageNum) > 2) return false;
+  const wrap = document.getElementById('freeScrollWrap');
+  const container = document.getElementById('freePagesContainer');
+  const frame = container && container.querySelector('[data-page="' + a.p + '"]');
+  if (!wrap || !frame) return false;
+  const same = [...frame.querySelectorAll('.ayah-seg[data-surah="' + a.s + '"][data-ayah="' + a.a + '"]')];
+  const seg = same[Math.max(0, Math.min(same.length - 1, a.o))];
+  if (!seg) return false;
+  const range = document.createRange();
+  let rect = null;
+  freeSegWords(seg, (node, i, len, wi) => {
+    if (wi !== a.w) return false;
+    range.setStart(node, i); range.setEnd(node, i + len);
+    rect = rangeRectLocal(range);
+    return true;
+  });
+  if (!rect) rect = localRect(seg);
+  // the line's own top (the word's box sits a little inside its line)
+  const lh = parseFloat(getComputedStyle(seg.parentElement || seg).lineHeight) || rect.height;
+  const lineTop = (rect.top + rect.bottom) / 2 - lh / 2;
+  const d = lineTop - floatingBarBottomLocalY();
+  if (Math.abs(d) > 2) setFreeScrollTop(wrap, Math.max(0, wrap.scrollTop + d));
+  try { updateFreeCurrentPage(); } catch (e) { /* not ready yet */ }
+  // the stop at surah ends takes its stretch from this line, not from the
+  // top of the page it first opened on (which could hold the end of the
+  // surah before and pull the view back to it)
+  try {
+    const S = parseInt(a.s, 10), A = parseInt(a.a, 10), J = juzOfAyah(S, A), [js, ja] = JUZ_START[J];
+    segStartId = freeTopSegId = (S > js || ja === 1) ? 's' + S : 'j' + J;
+    segRenderCheck = false; segPassFloor = false; segHint = null;
+    hideSegPanel();
+  } catch (e) { /* not ready yet */ }
+  return true;
+}
 function floatingBarBottomLocalY() {
   const bar = document.getElementById('floatingFrameBar');
   if (!bar) return 0;
@@ -29177,6 +29283,7 @@ function updateFreeCurrentPage() {
     clearSearchMatchHighlightIfLeftItsPage();
     store.set(mkey('last-page'), String(realPage(bestPage)));
   }
+  if (initSucceeded) saveFreeTopLineSoon();
   let surahOverride = bestSurah;
   // Same reasoning as the page-number fallback just above, but for the
   // surah name - a short trailing surah (the mushaf's own last handful -
@@ -34209,7 +34316,8 @@ async function voiceRunBack() {
   await actRestore(target);
 }
 setInterval(() => { if (!document.hidden) actCapture(false); }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) actCapture(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { actCapture(true); saveFreeTopLine(); } });
+window.addEventListener('pagehide', () => { saveFreeTopLine(); });
 window.addEventListener('pagehide', () => actCapture(true));
 // ---- «إغلاق»: closes the app where the phone allows a page to close itself ----
 function voiceRunClose() {
@@ -34640,7 +34748,9 @@ function segGuard() {
   if (!segStartId || segRenderCheck) {
     // after a jump (or at first) take the stretch of the ayah at the top
     segRenderCheck = false;
-    const id = segIdAtTop(top);
+    // (while the opening line is being put back, its own stretch - the top
+    // of the scroll area can still show the end of the surah before it)
+    const id = (freeTopRestoring && freeTopSegId) ? freeTopSegId : segIdAtTop(top);
     if (id) segStartId = id;
   }
   const startB = segFind(list, segStartId);
@@ -35104,6 +35214,7 @@ function maybeSnapBound() {
 }
 function freeSnapThreshold() { return (typeof freeFontPx === 'number' ? freeFontPx * 1.0 : 24) + 16; }
 function maybeSnapFree() {
+  if (freeTopRestoring) return; // the opening line is being put back exactly
   if (layoutMode !== 'free' || (typeof freeAutoScrolling !== 'undefined' && freeAutoScrolling) || swipeState) return;
   const wrap = document.getElementById('freeScrollWrap');
   const cont = document.getElementById('freePagesContainer');
@@ -39361,7 +39472,39 @@ setTimeout(() => {
     const n = parseInt(last, 10);
     if (n >= 0 && n <= 606) start = n;
   }
+  // the page of the line that was at the top when the app was left (the
+  // remembered page can be its neighbour: the page counter goes by the bar)
+  try {
+    const ll = JSON.parse(store.get(mkey('last-line')) || 'null');
+    if (layoutMode === 'free' && ll && typeof ll.p === 'number' && Math.abs(ll.p - start) <= 1) start = ll.p;
+  } catch (e) { /* ignore */ }
   centerOn(start);
+  // back to the very line that was at the top when the app was left (and
+  // again once the fonts have settled, which can move it a little)
+  if (restoreFreeTopLine()) {
+    // (only until the reader touches the screen themselves: the pages
+    // around it settle - fonts, kashida - during the first couple of seconds
+    // and can shift it)
+    let touched = false;
+    freeTopRestoring = true;
+    const mark = () => { touched = true; freeTopRestoring = false; };
+    // (touches on the text itself - closing the index that opens with the
+    // app doesn't count)
+    const fw = document.getElementById('freeScrollWrap');
+    if (fw) ['touchstart', 'pointerdown', 'wheel'].forEach((ev) => fw.addEventListener(ev, mark, { once: true, passive: true }));
+    const again = () => { try { if (!touched) restoreFreeTopLine(); } catch (e) {} };
+    requestAnimationFrame(again);
+    [350, 900, 1600, 2500, 3500].forEach((ms) => setTimeout(again, ms));
+    // and straight away whenever the pages change height meanwhile
+    let ro = null;
+    try {
+      ro = new ResizeObserver(() => again());
+      const fc = document.getElementById('freePagesContainer');
+      if (fc) { ro.observe(fc); fc.querySelectorAll('.page-frame').forEach((f) => ro.observe(f)); }
+    } catch (e) { ro = null; }
+    setTimeout(() => { freeTopRestoring = false; if (ro) ro.disconnect(); }, 3700);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setTimeout(again, 50));
+  }
   initSucceeded = true;
   openSidebar('surah', true);
   homeArmed = true;
