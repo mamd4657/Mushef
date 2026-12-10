@@ -29037,8 +29037,18 @@ function freeTopLineAnchor() {
   for (let p = pageNum - 1; p <= pageNum + 1; p++) {
     const frame = container.querySelector('[data-page="' + p + '"]');
     if (!frame) continue;
-    for (const seg of frame.querySelectorAll('.ayah-seg[data-surah][data-ayah]')) {
-      if (localRect(seg).bottom <= topY) continue;
+    for (const seg of frame.querySelectorAll('.qheader[data-surah], .qcombo[data-surah], .qbsm[data-surah], .ayah-seg[data-surah][data-ayah]')) {
+      const sr = localRect(seg);
+      if (sr.bottom <= topY) continue;
+      // a surah's title bar or its basmala at the top: that is what's kept
+      // (when at least half of it shows; otherwise what follows it)
+      if (!seg.classList.contains('ayah-seg')) {
+        if ((sr.top + sr.bottom) / 2 > topY) {
+          const kind = seg.classList.contains('qheader') ? 'qheader' : seg.classList.contains('qcombo') ? 'qcombo' : 'qbsm';
+          return { k: kind, s: seg.dataset.surah, a: '1', o: 0, w: 0, p };
+        }
+        continue;
+      }
       let found = null;
       freeSegWords(seg, (node, i, len, wi) => {
         range.setStart(node, i); range.setEnd(node, i + len);
@@ -29080,6 +29090,12 @@ function restoreFreeTopLine() {
   const container = document.getElementById('freePagesContainer');
   const frame = container && container.querySelector('[data-page="' + a.p + '"]');
   if (!wrap || !frame) return false;
+  let lineTop;
+  const block = a.k ? frame.querySelector('.' + a.k + '[data-surah="' + a.s + '"]') : null;
+  if (a.k && block) {
+    // the surah's title bar / basmala: its own top goes right under the bar
+    lineTop = localRect(block).top;
+  } else {
   const same = [...frame.querySelectorAll('.ayah-seg[data-surah="' + a.s + '"][data-ayah="' + a.a + '"]')];
   const seg = same[Math.max(0, Math.min(same.length - 1, a.o))];
   if (!seg) return false;
@@ -29094,7 +29110,8 @@ function restoreFreeTopLine() {
   if (!rect) rect = localRect(seg);
   // the line's own top (the word's box sits a little inside its line)
   const lh = parseFloat(getComputedStyle(seg.parentElement || seg).lineHeight) || rect.height;
-  const lineTop = (rect.top + rect.bottom) / 2 - lh / 2;
+  lineTop = (rect.top + rect.bottom) / 2 - lh / 2;
+  }
   const d = lineTop - floatingBarBottomLocalY();
   if (Math.abs(d) > 2) setFreeScrollTop(wrap, Math.max(0, wrap.scrollTop + d));
   try { updateFreeCurrentPage(); } catch (e) { /* not ready yet */ }
