@@ -507,6 +507,7 @@
   const tempo = [];         // natural madds heard this session
   let rec = null;           // { stream, recorder, chunks, t0, timer }
   let busy = false;
+  let starting = false;     // between the tap on «اقرأ الآية» and the microphone opening
   let box = null;
 
   function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -609,11 +610,14 @@
     const chunks = [];
     recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     recorder.start();
-    rec = { stream, recorder, chunks, t0: Date.now(), timer: setInterval(() => {
-      const s = Math.floor((Date.now() - rec.t0) / 1000);
+    const r = { stream, recorder, chunks, t0: Date.now(), timer: 0 };
+    r.timer = setInterval(() => {
+      if (rec !== r) { clearInterval(r.timer); return; }
+      const s = Math.floor((Date.now() - r.t0) / 1000);
       say('تسجيل… ' + A(s) + ' ث — اقرأ الآية ثم اضغط «انتهيت»');
-      if (s >= 29) stopRec();
-    }, 250) };
+      if (s >= 30) onRec();
+    }, 250);
+    rec = r;
   }
   function stopRec() {
     return new Promise((resolve) => {
@@ -635,6 +639,7 @@
           resolve(out.getChannelData(0).slice());
         } catch (e) { resolve(null); }
       };
+      setTimeout(() => resolve(null), 8000);  // if the phone never reports the end of the recording
       try { r.recorder.stop(); } catch (e) { resolve(null); }
     });
   }
@@ -664,6 +669,16 @@
 
   // ---- the panel ----
   function render() {
+    try { renderInner(); } catch (e) { say('خطأ في العرض: ' + ((e && e.message) || e), true); }
+    const btn = box && box.querySelector('.tjRec');
+    if (btn) {
+      const key = data ? surah + ':' + data[surah][ayahIdx].a : '';
+      btn.textContent = starting ? 'جارٍ التجهيز…' : rec ? 'انتهيت' : (results[key] ? 'أعد قراءة الآية' : 'اقرأ الآية');
+      btn.classList.toggle('recording', !!rec);
+      btn.disabled = busy || starting;
+    }
+  }
+  function renderInner() {
     if (!box || !data) return;
     const ayat = data[surah];
     const ay = ayat[ayahIdx];
@@ -693,10 +708,6 @@
       sum.className = 'tjSummary ' + (bad ? 'bad' : 'good');
     } else { sum.textContent = ''; sum.className = 'tjSummary'; }
     box.querySelector('.tjNote').innerHTML = '';
-    const btn = box.querySelector('.tjRec');
-    btn.textContent = rec ? 'انتهيت' : (results[key] ? 'أعد قراءة الآية' : 'اقرأ الآية');
-    btn.classList.toggle('recording', !!rec);
-    btn.disabled = busy;
   }
   function showWord(i) {
     const ay = data[surah][ayahIdx];
@@ -718,17 +729,17 @@
   }
 
   async function onRec() {
-    if (busy) return;
+    if (busy || starting) return;
     const ay = data[surah][ayahIdx];
     const key = surah + ':' + ay.a;
     if (!rec) {
+      starting = true; render();
       try {
-        await ensureModel();
-      } catch (e) {
-        say(modelErr(e), true); return;
-      }
-      try { await startRec(); } catch (e) { say('لم يُسمح باستعمال الميكروفون. اسمح له من إعدادات المتصفح ثم أعد المحاولة.', true); return; }
-      render();
+        try { await ensureModel(); } catch (e) { say(modelErr(e), true); return; }
+        if (!box || !box.classList.contains('show')) return;   // closed while it was getting ready
+        try { await startRec(); } catch (e) { say('تعذّر فتح الميكروفون. اسمح للتطبيق باستعماله من إعدادات الهاتف ثم أعد المحاولة. (السبب: ' + ((e && e.message) || e) + ')', true); return; }
+        say('تسجيل… ٠ ث — اقرأ الآية ثم اضغط «انتهيت»');
+      } finally { starting = false; render(); }
       return;
     }
     busy = true; render();
