@@ -475,7 +475,7 @@
 // word shows what was heard and plays the word in al-Husary's voice (the
 // app's own قراءة الكلمات timings).
 // Listening is done on the phone itself by HisnLabs Tajweed v2 (Apache-2.0,
-// 23 MB, downloaded once from Hugging Face and kept for offline use) run with
+// 26 MB, downloaded once from this site (model/) and kept for offline use) run with
 // onnxruntime-web; its remarks come from TajweedEngine (tajweed-engine part
 // below) checked against precomputed Hafs references (tajweed-data.json).
 (function () {
@@ -484,8 +484,11 @@
   // two copies of the runtime and of the model, tried in turn
   const ORT_BASES = ['https://cdn.jsdelivr.net/npm/onnxruntime-web@' + ORT_VER + '/dist/',
     'https://unpkg.com/onnxruntime-web@' + ORT_VER + '/dist/'];
-  const MODEL_URLS = ['https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx',
-    'https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx?download=true'];
+  // HisnLabs' own int8 file uses ConvInteger with int8 weights, which
+  // onnxruntime cannot run; model/ holds the same model with those layers
+  // turned into ordinary Conv (tools/convert_model.py, built by the
+  // convert-model workflow), served from this site.
+  const MODEL_URLS = ['model/tajweed-v2-int8-web.onnx'];
   const PHONEMES = ['ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ا', 'ۦ', 'ۥ', 'َ', 'ُ', 'ِ', '۪', 'ـ', 'ٲ', 'ڇ', 'ں', '۾', 'ۜ', 'ؙ'];
   const LEAD = Math.round(16000 * 0.4);
   const SURAHS = [[1, 'الفاتحة'], [112, 'الإخلاص']];
@@ -551,7 +554,7 @@
       ort.env.wasm.numThreads = 1;
       let bytes = null; const errs2 = [];
       for (const u of MODEL_URLS) {
-        try { bytes = await fetchWithProgress(u, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٣ ميغابايت): ' + A(Math.round(p * 100)) + '٪')); break; } catch (e) { errs2.push(e); }
+        try { bytes = await fetchWithProgress(u, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٦ ميغابايت): ' + A(Math.round(p * 100)) + '٪')); break; } catch (e) { errs2.push(e); }
       }
       if (!bytes) throw fail('model', errs2);
       say('جارٍ تشغيل النموذج…');

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v193';
+const CACHE_NAME = 'mushaf-cache-v194';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -10,10 +10,10 @@ const APP_SHELL = ['./', './index.html', './manifest.json'];
 // downloaded ayah/surah plays back offline exactly like it would online.
 const AUDIO_CACHE_NAME = 'mushaf-audio-v1';
 const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'quranicaudio.com', 'audio.qurancdn.com'];
-// مصحّح التلاوة: its listening model (Hugging Face) and the onnxruntime-web
+// مصحّح التلاوة: its listening model (model/*.onnx on this site) and the onnxruntime-web
 // files (jsDelivr) are kept in their own cache once fetched, so the trainer
 // works offline afterwards and an app update doesn't download them again.
-const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v2';
+const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v3';
 const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net', 'unpkg.com'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));
@@ -36,7 +36,8 @@ self.addEventListener('fetch', (event) => {
   let hostname = '';
   try { hostname = new URL(event.request.url).hostname; } catch (e) { /* ignore */ }
   const isAudio = AUDIO_HOSTS.some((h) => hostname === h || hostname.endsWith('.' + h));
-  if (TAJWEED_HOSTS.some((h) => hostname === h)) {
+  const isTajweedModel = /\/model\/[^/]+\.onnx$/.test(new URL(event.request.url).pathname);
+  if (isTajweedModel || TAJWEED_HOSTS.some((h) => hostname === h)) {
     event.respondWith(
       caches.open(TAJWEED_CACHE_NAME).then((cache) =>
         cache.match(event.request.url).then((cached) => cached || fetch(event.request).then((resp) => {
