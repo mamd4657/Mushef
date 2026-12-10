@@ -267,6 +267,52 @@ body.dark-mode #resumeBox,body.dark-mode #resumeBoxKhatma{background:#7A5A00;col
 /* «العودة إلى العام»: the same light green as the numbers' frame in the
    general mushaf; «العودة إلى الختمة»: light violet, like the numbers' frame
    in the khatma mushaf - clearly apart from the gold of the bar */
+/* ---- مصحّح التلاوة (تجريبي) ---- */
+.trainerIntro{direction:rtl;padding:12px 14px;font-family:sans-serif;font-size:16px;line-height:1.75;color:#211C14;}
+.trainerIntro p{margin:0 0 10px;}
+.trainerIntro .trainerNote{font-size:14px;color:#5c4a2a;}
+.trainerOpenBtn{display:block;width:100%;margin-top:6px;padding:12px;border-radius:12px;border:2px solid #0E4433;background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;font-family:sans-serif;font-weight:800;font-size:18px;cursor:pointer;}
+body.dark-mode .trainerIntro{color:#EDE6D3;} body.dark-mode .trainerIntro .trainerNote{color:#cdbf9e;}
+#tjOverlay{position:fixed;inset:0;z-index:9500;background:#FBF5E4;display:none;flex-direction:column;direction:rtl;font-family:sans-serif;color:#211C14;}
+#tjOverlay.show{display:flex;}
+#tjOverlay .tjHead{display:flex;align-items:center;justify-content:space-between;padding:calc(10px + var(--topInset, 0px)) 14px 10px;background:#0E4433;color:#F6EFDC;}
+#tjOverlay .tjTitle{font-weight:800;font-size:20px;} #tjOverlay .tjTitle small{font-weight:600;font-size:14px;opacity:.85;}
+#tjOverlay .tjClose{background:none;border:2px solid #E8B84B;color:#F6EFDC;border-radius:10px;font-size:18px;width:40px;height:36px;cursor:pointer;}
+#tjOverlay .tjBody{flex:1;overflow-y:auto;padding:12px 12px calc(16px + var(--navInset, 0px));}
+#tjOverlay .tjRow{display:flex;gap:8px;margin-bottom:8px;}
+#tjOverlay .tjRow button{flex:1;padding:9px 4px;border-radius:10px;border:2px solid #B08A3A;background:#F6EFDC;color:#3D2E1C;font-family:sans-serif;font-weight:800;font-size:16px;cursor:pointer;}
+#tjOverlay .tjRow button.on{background:linear-gradient(180deg,#F6E7B4,#E7C766);border-color:#0E4433;color:#0E4433;}
+#tjOverlay .tjAyahLabel{text-align:center;font-weight:700;color:#5c4a2a;margin:6px 0;}
+#tjOverlay .tjCard{background:#FFFDF6;border:2px solid #E7C766;border-radius:14px;padding:14px 12px;min-height:90px;}
+#tjOverlay .tjText{font-family:var(--quran-font,'QuranHafs'),serif;font-size:30px;line-height:2.1;text-align:center;}
+#tjOverlay .tjWord{cursor:pointer;padding:0 1px;border-bottom:4px solid transparent;}
+#tjOverlay .tjWord.bad{border-bottom-color:#D32F2F;color:#8E1B1B;}
+#tjOverlay .tjWord.good{border-bottom-color:transparent;}
+#tjOverlay .tjNum{color:#1F4E9C;font-size:.8em;}
+#tjOverlay .tjNav{display:flex;gap:8px;margin-top:10px;}
+#tjOverlay .tjNav button{padding:10px 6px;border-radius:12px;border:2px solid #B08A3A;background:#F6EFDC;color:#3D2E1C;font-family:sans-serif;font-weight:800;font-size:15px;cursor:pointer;}
+#tjOverlay .tjNav button:disabled{opacity:.4;}
+#tjOverlay .tjNav .tjRec{flex:1;font-size:19px;border-color:#0E4433;background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;}
+#tjOverlay .tjNav .tjRec.recording{background:#D32F2F;border-color:#8E1B1B;color:#fff;animation:tjPulse 1s infinite;}
+@keyframes tjPulse{50%{opacity:.75;}}
+#tjOverlay .tjStatus{min-height:22px;margin-top:8px;text-align:center;color:#5c4a2a;font-weight:700;}
+#tjOverlay .tjStatus.err{color:#B71C1C;}
+#tjOverlay .tjSummary{text-align:center;font-weight:800;margin-top:4px;}
+#tjOverlay .tjSummary.bad{color:#B71C1C;} #tjOverlay .tjSummary.good{color:#1B5E20;}
+#tjOverlay .tjNote{margin-top:10px;}
+#tjOverlay .tjNoteWord{font-family:var(--quran-font,'QuranHafs'),serif;font-size:28px;text-align:center;color:#0E4433;}
+#tjOverlay .tjNoteLine{font-size:17px;line-height:1.7;color:#8E1B1B;font-weight:700;} #tjOverlay .tjNoteLine.ok{color:#1B5E20;text-align:center;}
+#tjOverlay .tjNotice{margin-top:16px;font-size:16px;font-weight:700;color:#3D2E1C;line-height:1.7;text-align:center;background:#F6EFDC;border:1.5px solid #B08A3A;border-radius:10px;padding:8px 10px;}
+#tjOverlay .tjFoot{margin-top:10px;font-size:13px;color:#6b5a3a;line-height:1.6;text-align:center;}
+#tjOverlay .tjFirst{position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:2;}
+#tjOverlay .tjFirstCard{background:#FFFDF6;border:2px solid #E8B84B;border-radius:16px;padding:16px;width:min(88vw,380px);text-align:center;}
+#tjOverlay .tjFirstTitle{font-weight:800;font-size:20px;color:#0E4433;margin-bottom:8px;}
+#tjOverlay .tjFirstText{font-size:18px;line-height:1.8;font-weight:700;color:#211C14;margin-bottom:12px;}
+#tjOverlay .tjFirstOk{padding:10px 30px;border-radius:12px;border:2px solid #0E4433;background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;font-weight:800;font-size:18px;}
+body.dark-mode #tjOverlay .tjNotice{background:#26231D;color:#EDE6D3;}
+body.dark-mode #tjOverlay{background:#1E1E1E;color:#EDE6D3;}
+body.dark-mode #tjOverlay .tjCard{background:#26231D;}
+body.dark-mode #tjOverlay .tjWord.bad{color:#FF8A80;}
 #resumeBox{background:linear-gradient(180deg,#DDF3D3,#B4E0A4);color:#0E4433;border-color:#2E7D3E;}
 body.dark-mode #resumeBox{background:linear-gradient(180deg,#4F7F52,#36603B);color:#FFFFFF;border-color:#B4E0A4;}
 #resumeBoxKhatma{background:linear-gradient(180deg,#EADDFF,#C9AEF5);color:#3C1E6E;border-color:#6A44A8;}
@@ -1269,6 +1315,7 @@ body.dark-mode .search-match-highlight{background:#FFCA2899;}
       <button class="tab" data-tab="fadl">فضل القرآن<br>وآداب التلاوة</button>
       <button class="tab" data-tab="stats">إحصائيات<br>قرآنية</button>
       <button class="tab" data-tab="tajweed">مختصر<br>أحكام التجويد</button>
+      <button class="tab" data-tab="trainer" style="display:none">مصحّح التلاوة<br>(تجريبي)</button>
       <button class="tab" data-tab="guide">دليل القارئ</button>
       <button class="tab" data-tab="hijri">تعديل<br>هجري</button>
       <button class="tab" data-tab="share">مشاركة<br>التطبيق</button>
@@ -33868,6 +33915,13 @@ function voiceParse(raw) {
   let toks = all.slice(at);
   while (toks.length > 1 && toks[1] === toks[0]) toks.shift(); // «صفحة صفحة ٣٠٠»
   if (!toks.length) return { error: 'لم أسمع أمراً' };
+  // «فعّل المصحّح» / «أخفِ المصحّح»: shows or hides مصحّح التلاوة (still a
+  // trial) on this device only - nobody else sees it
+  if (all.some((t) => /^(?:ال|لل)?مصحح$/.test(t))) {
+    const on = all.some((t) => /^(?:فعل|فعلي|شغل|شغلي|اظهر|اظهري)$/.test(t));
+    const off = all.some((t) => /^(?:اخف|اخفي|اغلق|اغلقي|عطل|عطلي|اوقف|اوقفي)$/.test(t));
+    if (on !== off) return { label: on ? 'تفعيل مصحّح التلاوة' : 'إخفاء مصحّح التلاوة', run: () => setTrainerVisible(on), noSnap: true };
+  }
   const kind = voiceKind(toks[0]);
   const rest = toks.slice(1);
   const notPolite = (t) => t === 'يا' || !VOICE_POLITE.has(t) || voiceKind(t);
@@ -36361,6 +36415,7 @@ function renderTabContent() {
   else if (currentTab === 'hijri') renderHijriAdjustTab();
   else if (currentTab === 'fadl') renderFadlTab();
   else if (currentTab === 'tajweed') renderTajweedTab();
+  else if (currentTab === 'trainer') renderTrainerTab();
   else if (currentTab === 'stats') renderStatsTab();
   else if (currentTab === 'guide') renderGuideTab();
   else if (currentTab === 'share') renderShareTab();
@@ -36656,6 +36711,55 @@ function renderFadlTab() {
 }
 
 // ---- مختصر أحكام التجويد (رواية حفص عن عاصم من طريق الشاطبية) ----
+// ---- مصحّح التلاوة (تجريبي) ----
+// The trainer itself lives in tajweed.js (loaded only when opened), with its
+// data in tajweed-data.json; it listens with a small model run on the phone.
+let trainerLoading = null;
+// hidden from everyone until switched on by voice on this device («فعّل المصحّح»)
+function trainerVisible() { return store.get('trainer-on') === '1'; }
+function applyTrainerVisibility() {
+  const b = document.querySelector('.tab[data-tab="trainer"]');
+  if (b) b.style.display = trainerVisible() ? '' : 'none';
+}
+function setTrainerVisible(on) {
+  store.set('trainer-on', on ? '1' : '0');
+  applyTrainerVisibility();
+  if (on) { openSidebar('trainer'); toast('ظهر مصحّح التلاوة في القائمة الجانبية'); }
+  else {
+    if (typeof currentTab !== 'undefined' && currentTab === 'trainer') switchTab(HOME_TAB);
+    toast('أُخفي مصحّح التلاوة');
+  }
+}
+applyTrainerVisibility();
+function openTrainer() {
+  if (window.TajweedTrainer) { TajweedTrainer.open(); return; }
+  if (!trainerLoading) {
+    trainerLoading = new Promise((res, rej) => {
+      const sc = document.createElement('script');
+      sc.src = 'tajweed.js'; sc.onload = res; sc.onerror = rej;
+      document.head.appendChild(sc);
+    });
+    trainerLoading.catch(() => { trainerLoading = null; });
+  }
+  trainerLoading.then(() => TajweedTrainer.open(), () => toast('تعذّر فتح مصحّح التلاوة، تحقّق من الاتصال بالإنترنت'));
+}
+function renderTrainerTab() {
+  sidebarBody.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = 'trainerIntro';
+  wrap.innerHTML =
+    '<p><b>مصحّح التلاوة</b> — نسخة تجريبية على سورتي <b>الفاتحة</b> و<b>الإخلاص</b>، بقراءة حفص.</p>' +
+    '<p>تختار المستوى، ثم تقرأ الآية في الميكروفون، فتُعلَّم الكلمة التي فيها خطأ بخط أحمر مع صوت تنبيه. وبالضغط عليها ترى الملاحظة وتسمع لفظها بصوت الشيخ الحصري.</p>' +
+    '<p><b>التأسيسي</b>: الأخطاء الجلية (حرف أو حركة خطأ، حرف ساقط أو زائد، كلمة متروكة).<br><b>المتوسط</b>: يضاف إليها المد والغنة والإخفاء والإقلاب والإدغام والشدة والقلقلة.</p>' +
+    '<p class="trainerNote">يستمع إليك نموذج صغير يعمل على هاتفك نفسه (يُحمَّل أول مرة، نحو ٢٣ ميغابايت، ثم يعمل دون إنترنت).</p>' +
+    '<p><b>هذا المعلّم القرآني نموذج ذكاء اصطناعي قد يخطئ؛ فهو للإعانة فقط ولا يُعتمد عليه، وليس بديلاً عن معلّمٍ مُتقِنٍ مُجاز؛ لأنّ القرآن لا يُؤخذ إلا بالمشافهة.</b></p>';
+  const b = document.createElement('button');
+  b.className = 'trainerOpenBtn';
+  b.textContent = 'افتح مصحّح التلاوة';
+  b.addEventListener('click', openTrainer);
+  wrap.appendChild(b);
+  sidebarBody.appendChild(wrap);
+}
 function renderTajweedTab() {
   sidebarBody.innerHTML = '';
   const d = toArabicDigits;

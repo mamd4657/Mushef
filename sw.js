@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v191';
+const CACHE_NAME = 'mushaf-cache-v192';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -10,6 +10,11 @@ const APP_SHELL = ['./', './index.html', './manifest.json'];
 // downloaded ayah/surah plays back offline exactly like it would online.
 const AUDIO_CACHE_NAME = 'mushaf-audio-v1';
 const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'quranicaudio.com', 'audio.qurancdn.com'];
+// مصحّح التلاوة: its listening model (Hugging Face) and the onnxruntime-web
+// files (jsDelivr) are kept in their own cache once fetched, so the trainer
+// works offline afterwards and an app update doesn't download them again.
+const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v1';
+const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));
   self.skipWaiting();
@@ -22,7 +27,7 @@ self.addEventListener('activate', (event) => {
   // visit manages to save the new one.
   event.waitUntil(caches.open(CACHE_NAME).then((c) => c.match('./index.html')).then((have) => {
     if (!have) return;
-    return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== AUDIO_CACHE_NAME && k !== BOOKS_CACHE_NAME).map((k) => caches.delete(k))));
+    return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== AUDIO_CACHE_NAME && k !== BOOKS_CACHE_NAME && k !== TAJWEED_CACHE_NAME).map((k) => caches.delete(k))));
   }));
   self.clients.claim();
 });
@@ -31,6 +36,17 @@ self.addEventListener('fetch', (event) => {
   let hostname = '';
   try { hostname = new URL(event.request.url).hostname; } catch (e) { /* ignore */ }
   const isAudio = AUDIO_HOSTS.some((h) => hostname === h || hostname.endsWith('.' + h));
+  if (TAJWEED_HOSTS.some((h) => hostname === h)) {
+    event.respondWith(
+      caches.open(TAJWEED_CACHE_NAME).then((cache) =>
+        cache.match(event.request.url).then((cached) => cached || fetch(event.request).then((resp) => {
+          if (resp && (resp.ok || resp.type === 'opaque')) cache.put(event.request.url, resp.clone()).catch(() => {});
+          return resp;
+        }))
+      )
+    );
+    return;
+  }
   if (isAudio) {
     event.respondWith(
       caches.open(AUDIO_CACHE_NAME).then((cache) =>

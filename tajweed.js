@@ -1,0 +1,783 @@
+// Tajweed checking engine for the mushaf's recitation trainer (التصحيح).
+// A JavaScript port of the rule engine ("imam") of HisnLabs Tajweed v2
+// (https://github.com/HisnLabs/tajweed, Apache-2.0) and of the pure-Python
+// Levenshtein port bundled with quran-muaalem (rapidfuzz-compatible opcodes).
+// Hafs only. The expected phonetic scripts come precomputed (tajweed-data.json,
+// made with quran-transcript, MIT) for every run of words of each ayah, so a
+// stop in the middle of an ayah (waqf) is judged against its own pausal form.
+(function (root) {
+  'use strict';
+
+  // ---------------- Levenshtein (distance + rapidfuzz-style opcodes) ----------------
+  function distance(a, b) {
+    if (a.length < b.length) { const t = a; a = b; b = t; }
+    if (!b.length) return a.length;
+    let prev = new Array(b.length + 1);
+    for (let j = 0; j <= b.length; j++) prev[j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      const ca = a[i - 1];
+      for (let j = 1; j <= b.length; j++) {
+        cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca !== b[j - 1] ? 1 : 0)));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function hyrroe(s1, s2) {
+    const n = s1.length;
+    if (n === 0) return [s2.length, [], []];
+    const maskAll = (1n << BigInt(n)) - 1n;
+    let VP = maskAll, VN = 0n;
+    const mask = 1n << BigInt(n - 1);
+    let dist = n;
+    const pm = new Map();
+    for (let i = 0; i < n; i++) pm.set(s1[i], (pm.get(s1[i]) || 0n) | (1n << BigInt(i)));
+    const VPr = [], VNr = [];
+    for (const ch of s2) {
+      const X = pm.get(ch) || 0n;
+      const D0 = ((((X & VP) + VP) ^ VP) | X | VN);
+      let HP = (VN | (~(D0 | VP) & maskAll)) & maskAll;
+      let HN = D0 & VP;
+      if (HP & mask) dist += 1;
+      if (HN & mask) dist -= 1;
+      HP = ((HP << 1n) | 1n) & maskAll;
+      HN = (HN << 1n) & maskAll;
+      VP = (HN | (~(D0 | HP) & maskAll)) & maskAll;
+      VN = HP & D0;
+      VPr.push(VP); VNr.push(VN);
+    }
+    return [dist, VPr, VNr];
+  }
+  function alignEditops(s1, s2) {
+    const [dist, VP, VN] = hyrroe(s1, s2);
+    const ops = new Array(dist);
+    let col = s1.length, row = s2.length, d = dist;
+    while (row && col) {
+      if ((VP[row - 1] >> BigInt(col - 1)) & 1n) {
+        d--; col--; ops[d] = ['delete', col, row];
+      } else {
+        row--;
+        if (row && ((VN[row - 1] >> BigInt(col - 1)) & 1n)) {
+          d--; ops[d] = ['insert', col, row];
+        } else {
+          col--;
+          if (s1[col] !== s2[row]) { d--; ops[d] = ['replace', col, row]; }
+        }
+      }
+    }
+    while (col) { d--; col--; ops[d] = ['delete', col, row]; }
+    while (row) { d--; row--; ops[d] = ['insert', col, row]; }
+    return ops;
+  }
+  function editops(s1, s2) {
+    const n = s1.length, m = s2.length;
+    let plen = 0;
+    while (plen < Math.min(n, m) && s1[plen] === s2[plen]) plen++;
+    let slen = 0;
+    while (slen < Math.min(n - plen, m - plen) && s1[n - 1 - slen] === s2[m - 1 - slen]) slen++;
+    const a = s1.slice(plen, n - slen), b = s2.slice(plen, m - slen);
+    if (!a.length || !b.length) {
+      if (!a.length) { const o = []; for (let j = 0; j < b.length; j++) o.push(['insert', plen, plen + j]); return o; }
+      const o = []; for (let i = 0; i < a.length; i++) o.push(['delete', plen + i, plen]); return o;
+    }
+    return alignEditops(a, b).map(([t, sp, dp]) => [t, sp + plen, dp + plen]);
+  }
+  function opcodes(a, b) {
+    const ops = editops(a, b);
+    const n = a.length, m = b.length, out = [];
+    let ps = 0, pd = 0, i = 0;
+    while (i < ops.length) {
+      const [tag, src, dst] = ops[i];
+      if (src > ps || dst > pd) out.push(['equal', ps, src, pd, dst]);
+      let j = i + 1;
+      while (j < ops.length && ops[j][0] === tag) {
+        const ss = tag !== 'insert' ? 1 : 0, sd = tag !== 'delete' ? 1 : 0, k = j - i;
+        if (ops[j][1] === src + ss * k && ops[j][2] === dst + sd * k) j++; else break;
+      }
+      const cnt = j - i;
+      const es = (tag === 'replace' || tag === 'delete') ? src + cnt : src;
+      const ed = (tag === 'replace' || tag === 'insert') ? dst + cnt : dst;
+      out.push([tag, src, es, dst, ed]);
+      ps = es; pd = ed; i = j;
+    }
+    if (ps < n || pd < m) out.push(['equal', ps, n, pd, m]);
+    return out;
+  }
+
+  // ---------------- the rule engine ----------------
+  const LONG = new Set(['ا', 'ۥ', 'ۦ']);
+  const ONSET = 3;
+  const HARAKAT = new Set(['َ', 'ُ', 'ِ']);
+  const NASAL = new Set(['ن', 'م']);
+  const MADD = {
+    NormalMaddRule: 'المد الطبيعي', MonfaselMaddRule: 'المد المنفصل', MottaselMaddRule: 'المد المتصل',
+    MottaselMaddPauseRule: 'المد المتصل وقفا', LazemMaddRule: 'المد اللازم', AaredMaddRule: 'المد العارض للسكون',
+    LeenMaddRule: 'مد اللين', BadalMadd: 'مد البدل', LeenHamzaMadd: 'مد اللين المهموز',
+  };
+  const TIME_SIX = 8.3, TIME_FIVE = 7.0;
+  const WORDS_AR = { 2: 'حركتان', 3: 'ثلاث حركات', 4: 'أربع حركات', 5: 'خمس حركات', 6: 'ست حركات' };
+  const counts = (n) => (n ? (WORDS_AR[n] || n + ' حركات') : 'بلا مد');
+  const VOWEL_NAME = { 'َ': 'فتحة', 'ُ': 'ضمة', 'ِ': 'كسرة' };
+
+  // a precomputed reference for words [a, b) of an ayah
+  function refOf(ayah, a, b) {
+    const r = ayah.r[a + '-' + b];
+    return {
+      words: ayah.w.slice(a, b), phonemes: r.ph, spans: r.sp.map((x) => x.slice()),
+      units: r.u.map((u) => ({ s: u[0], e: u[1], kind: u[2], word: u[3], golden: u[4], allowed: u[5].slice(), rule: u[6], char: u[7] })),
+    };
+  }
+  function join(parts) {
+    let words = [], ph = '', spans = [], units = [], index = [];
+    for (const [r, a] of parts) {
+      const o = ph.length, w0 = words.length;
+      words = words.concat(r.words);
+      r.words.forEach((_, k) => index.push(a + k));
+      r.spans.forEach(([x, y]) => spans.push([x + o, y + o]));
+      r.units.forEach((u) => units.push(Object.assign({}, u, { s: u.s + o, e: u.e + o, word: u.word + w0 })));
+      ph += r.phonemes;
+    }
+    const ends = []; let k = 0;
+    for (const [r] of parts) { k += r.words.length; ends.push(k - 1); }
+    return { words, phonemes: ph, spans, units, index, stops: ends.slice(0, -1).map((e) => index[e]),
+      restarts: parts.map((p) => p[1]), ends, riwaya: 'hafs' };
+  }
+  function lexLess(x, y) {
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i][0] !== y[i][0]) return x[i][0] < y[i][0];
+      if (x[i][1] !== y[i][1]) return x[i][1] < y[i][1];
+    }
+    return x.length < y.length;
+  }
+  // the passage as actually delivered: where the reciter stopped and restarted
+  function recited(ayah, heard, back = 4, margin = 3) {
+    heard = heard.replace(/ /g, '');
+    const nW = ayah.w.length;
+    const cache = {};
+    const ref = (a, b) => cache[a + '-' + b] || (cache[a + '-' + b] = refOf(ayah, a, b));
+    const cost = (phr) => distance(phr.map(([a, b]) => ref(a, b).phonemes).join(''), heard);
+    let phr = [[0, nW]];
+    let best = cost(phr);
+    for (;;) {
+      const cands = [];
+      phr.forEach(([a, b], i) => {
+        for (let k = a + 1; k < b; k++) {
+          for (let j = Math.max(a + 1, k - back); j <= k; j++) {
+            cands.push(phr.slice(0, i).concat([[a, k], [j, b]], phr.slice(i + 1)));
+          }
+        }
+      });
+      if (!cands.length) break;
+      // min over (cost, candidate) as Python compares tuples
+      let bc = null, bx = null;
+      for (const x of cands) {
+        const c = cost(x);
+        if (bc === null || c < bc || (c === bc && lexLess(x, bx))) { bc = c; bx = x; }
+      }
+      if (bc > best - margin) break;
+      best = bc; phr = bx;
+    }
+    return join(phr.map(([a, b]) => [ref(a, b), a]));
+  }
+  function boundaries(ref, heard) {
+    const b = new Array(ref.length + 1).fill(0);
+    for (const [, i1, i2, j1, j2] of opcodes(ref, heard)) {
+      for (let k = i1; k <= i2; k++) {
+        b[k] = j1 + (i2 > i1 ? pyRound((k - i1) * (j2 - j1) / (i2 - i1)) : 0);
+      }
+    }
+    b[ref.length] = heard.length;
+    return b;
+  }
+  // Python's round(): halves to even
+  function pyRound(x) {
+    const f = Math.floor(x), d = x - f;
+    if (Math.abs(d - 0.5) < 1e-12) return f % 2 === 0 ? f : f + 1;
+    return Math.round(x);
+  }
+  function run(heard, a, b, c) {
+    let k = null;
+    for (let x = a; x < b; x++) if (heard[x] === c) { k = x; break; }
+    if (k === null) return [0, a, a];
+    let s = k, e = k;
+    while (s > 0 && heard[s - 1] === c) s--;
+    while (e < heard.length && heard[e] === c) e++;
+    return [e - s, s, e];
+  }
+  function dur(heard, times, s, e) {
+    const a = (s && HARAKAT.has(heard[s - 1])) ? times[s - 1] : times[s];
+    return Math.max(0, times[Math.min(e, times.length - 1)] - a);
+  }
+  function tempoOf(ref, heard, b, times, tempo) {
+    if (!times || times.length !== heard.length + 1) return null;
+    const ends = new Set(ref.ends && ref.ends.length ? ref.ends : [ref.words.length - 1]);
+    let nat = [];
+    for (const u of ref.units) {
+      if (u.kind === 'madd' && u.rule === 'NormalMaddRule' && !ends.has(u.word)) {
+        const [n, s, e] = run(heard, Math.max(0, b[u.s] - 1), Math.min(heard.length, b[u.e] + 1), u.char);
+        if (n >= 1 && n <= 3) nat.push(dur(heard, times, s, e));
+      }
+    }
+    nat = nat.filter((d) => d > 0.08 && d < 2.0);
+    if (tempo) { tempo.push(...nat); tempo.splice(0, Math.max(0, tempo.length - 40)); }
+    const src = nat.length >= 2 ? nat : (tempo && tempo.length >= 3 ? tempo : []);
+    if (!src.length) return null;
+    const srt = src.slice().sort((x, y) => x - y);
+    return srt[Math.floor(srt.length / 2)] / 2;
+  }
+  function stripLen(s) {
+    const out = [];
+    for (const c of s) { if (out.length && out[out.length - 1] === c) continue; out.push(c); }
+    return out.filter((c) => !LONG.has(c) && !'ںڇ۾'.includes(c)).join('');
+  }
+  const subset = (str, set) => { for (const c of str) if (!set.has(c)) return false; return true; };
+  const MSG = {
+    madd_short: (k) => `${k.name}: ${k.heard} بدل ${k.want}`,
+    madd_long: (k) => `${k.name}: ${k.heard} بدل ${k.want}`,
+    madd_missing: (k) => `${k.name}: المد محذوف`,
+    madd_added: () => 'مد زائد في غير موضعه',
+    madd_uneven: (k) => `${k.name}: سوِّ بين المدود (${k.lens})`,
+    ghunnah_short: () => 'الغنة ناقصة: أطِل الغنة حركتين',
+    ikhfa_izhar: () => 'إخفاء: أظهرتَ النون، والصواب إخفاؤها مع الغنة',
+    ikhfa_short: () => 'إخفاء: الغنة قصيرة',
+    iqlab_missed: () => 'إقلاب: تُقلب النون ميمًا مخفاة مع الغنة',
+    idgham_missed: (k) => `إدغام: أظهرتَ النون، والصواب إدغامها في ${k.letter}`,
+    idgham_ghunnah_short: () => 'إدغام بغنة: الغنة ناقصة',
+    shadda_missing: (k) => `الشدة على ${k.letter} غير ظاهرة`,
+    qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${k.letter}`,
+    letter: (k) => `نطقتَ ${k.heard} بدل ${k.want}`,
+    vowel: (k) => `الحركة: ${k.heard} بدل ${k.want}`,
+    dropped: (k) => `سقط حرف: ${k.want}`,
+    added: (k) => `زيادة: ${k.heard}`,
+    word_missing: () => 'لم تُقرأ هذه الكلمة',
+  };
+
+  function listen(ref, heard, opts = {}) {
+    const heardProbs = opts.heardProbs || null, minProb = opts.minProb != null ? opts.minProb : 0.7;
+    const minProbJali = opts.minProbJali != null ? opts.minProbJali : null;
+    const heardTimes = opts.heardTimes || null, tempo = opts.tempo || null;
+    heard = heard.replace(/ /g, '');
+    const b = boundaries(ref.phonemes, heard);
+    const notes = ref.words.map(() => []);
+    const covered = new Array(ref.phonemes.length).fill(false);
+    let pos = null, span = [0, 0];
+    const unsure = (hs, he, thr) => {
+      if (!heardProbs || !heardProbs.length) return false;
+      const seg = heardProbs.slice(Math.max(0, hs - 1), Math.min(heardProbs.length, he + 1));
+      return seg.length > 0 && Math.min(...seg) < (thr != null ? thr : minProb);
+    };
+    const jaliThr = minProbJali != null ? minProbJali : minProb;
+    const add = (w, rule, sev, exp, got, kind, k = {}) => {
+      if (unsure(span[0], span[1])) return;
+      notes[w].push({ rule, severity: sev, expected: exp, heard: got, pos, msg: MSG[kind](k) });
+    };
+    const count = (s, ch) => { let n = 0; for (const c of s) if (c === ch) n++; return n; };
+    const moreNun = (u, hs, he) => count(heard.slice(Math.max(0, hs - 2), he), 'ن') > count(ref.phonemes.slice(Math.max(0, u.s - 2), u.e), 'ن');
+
+    const maddSeen = {}, maddOrder = [];
+    const maddHeard = ref.words.map(() => []);
+    const unit = tempoOf(ref, heard, b, heardTimes, tempo);
+    for (const u of ref.units) {
+      for (let x = u.s; x < u.e; x++) covered[x] = true;
+      const hs = b[u.s], he = b[u.e];
+      pos = u.s; span = [hs, he];
+      if (u.kind === 'madd') {
+        let [n, rs, re] = run(heard, Math.max(0, hs - 1), Math.min(heard.length, he + 1), u.char);
+        if (u.rule.startsWith('Leen') && n > 0) n += 1;
+        const sym = n;
+        let allowed = u.allowed;
+        let shown = n ? (n <= 3 ? 2 : n <= 5 ? 4 : 6) : 0;
+        if (unit && (n === 4 || n === 5)) {
+          const tc = dur(heard, heardTimes, rs, re) / unit;
+          n = tc >= TIME_SIX ? 6 : tc >= TIME_FIVE ? 5 : 4;
+          shown = tc >= TIME_SIX ? 6 : 4;
+        }
+        const name = MADD[u.rule];
+        let near = allowed[0];
+        for (const a of allowed) if (Math.abs(a - n) < Math.abs(near - n)) near = a;
+        if (!maddSeen[u.rule]) { maddSeen[u.rule] = []; maddOrder.push(u.rule); }
+        maddSeen[u.rule].push([u.word, sym]);
+        if (shown && u.rule !== 'NormalMaddRule') maddHeard[u.word].push({ rule: u.rule, heard: shown, name });
+        if (n === 0 && !u.rule.startsWith('Leen')) {
+          add(u.word, u.rule, 'jali', u.golden, 0, 'madd_missing', { name });
+        } else if (Math.abs(n - near) > 1 && !unsure(hs, he)) {
+          const longer = n > near;
+          const want = u.allowed.includes(u.golden) ? u.golden : near;
+          notes[u.word].push({ rule: u.rule, severity: 'khafi', expected: allowed.slice().sort((x, y) => x - y), heard: n, pos: u.s,
+            msg: MSG[longer ? 'madd_long' : 'madd_short']({ name, heard: counts(n), want: counts(want) }) });
+        }
+      } else if (u.kind === 'qalqalah') {
+        if (!heard.slice(Math.max(0, hs - 1), he + 1).includes('ڇ')) {
+          const letter = u.s ? ref.phonemes[u.s - 1] : '';
+          add(u.word, 'qalqalah', 'khafi', 'ڇ', '', 'qalqalah_missing', { letter });
+        }
+      } else if (u.kind === 'ikhfa') {
+        const [n] = run(heard, hs, Math.max(he, hs + 1), 'ں');
+        if (n === 0 && heard.slice(hs, he + 1).includes('ن')) add(u.word, 'ikhfa', 'khafi', u.golden, 0, 'ikhfa_izhar');
+        else if (n && n < u.golden - 1) add(u.word, 'ikhfa', 'khafi', u.golden, n, 'ikhfa_short');
+      } else if (u.kind === 'iqlab') {
+        if (!heard.slice(Math.max(0, hs - 1), he + 1).includes('۾')) add(u.word, 'iqlab', 'khafi', u.golden, 0, 'iqlab_missed');
+      } else if (u.kind === 'ghunnah' || u.kind === 'idgham_ghunnah') {
+        const [n] = run(heard, Math.max(0, hs - 1), Math.min(heard.length, he + 1), u.char);
+        if (u.kind === 'idgham_ghunnah' && u.char !== 'ن' && moreNun(u, hs, he)) {
+          add(u.word, 'idgham', 'khafi', u.golden, n, 'idgham_missed', { letter: u.char });
+        } else if (n < u.golden) {
+          add(u.word, u.kind, 'khafi', u.golden, n, u.kind === 'ghunnah' ? 'ghunnah_short' : 'idgham_ghunnah_short');
+        }
+      } else if (u.kind === 'shadda' || u.kind === 'idgham') {
+        const [n] = run(heard, Math.max(0, hs - 1), Math.min(heard.length, he + 1), u.char);
+        if (u.kind === 'idgham' && moreNun(u, hs, he)) add(u.word, 'idgham', 'khafi', 2, n, 'idgham_missed', { letter: u.char });
+        else if (n === 1) add(u.word, 'shadda', 'jali', 2, 1, 'shadda_missing', { letter: u.char });
+      }
+    }
+
+    const okSet = new Set([...LONG, 'ڇ', 'ں', '۾', 'ن', 'م']);
+    for (const [tag, i1, i2, j1, j2] of opcodes(ref.phonemes, heard)) {
+      if (tag === 'equal') continue;
+      const exp = ref.phonemes.slice(i1, i2), got = heard.slice(j1, j2);
+      if (i2 > i1 && covered.slice(i1, i2).every(Boolean)) {
+        const allow = new Set([...exp, ...okSet]);
+        if (!got || subset(got, allow)) continue;
+      }
+      if (tag === 'insert' && ref.units.some((u) => u.kind === 'madd' && u.s <= i1 && i1 <= u.e && subset(got, new Set([u.char])))) continue;
+      let w = ref.words.length - 1;
+      for (let k = 0; k < ref.spans.length; k++) { const [a, z] = ref.spans[k]; if (a <= i1 && i1 < z) { w = k; break; } }
+      pos = i1; span = [j1, j2];
+      if (i1 < ONSET) continue;
+      const eCore = stripLen(exp), gCore = stripLen(got);
+      if (eCore === gCore) continue;
+      if (unsure(j1, j2, jaliThr)) continue;
+      if (tag === 'replace' && eCore.length === 1 && gCore.length === 1 && HARAKAT.has(eCore) && HARAKAT.has(gCore)) {
+        notes[w].push({ rule: 'vowel', severity: 'jali', expected: exp, heard: got, pos: i1,
+          msg: MSG.vowel({ want: VOWEL_NAME[eCore], heard: VOWEL_NAME[gCore] }) });
+      } else if (tag === 'replace') {
+        add(w, 'letter', 'jali', exp, got, 'letter', { want: exp, heard: got });
+      } else if (tag === 'delete') {
+        if (exp.length === 1 && (LONG.has(exp) || HARAKAT.has(exp))) continue;
+        add(w, 'dropped', 'jali', exp, '', 'dropped', { want: exp });
+      } else if (tag === 'insert') {
+        if (i1 === 0 || i1 === ref.phonemes.length) continue;
+        if (subset(got, LONG)) {
+          if (got.length >= 2) add(w, 'madd_added', 'khafi', '', got, 'madd_added');
+          continue;
+        }
+        if (got.length === 1 && HARAKAT.has(got)) continue;
+        add(w, 'added', 'jali', '', got, 'added', { heard: got });
+      }
+    }
+
+    ref.spans.forEach(([a, z], k) => {
+      if (z > a && b[z] - b[a] <= Math.max(0, Math.floor((z - a) / 4))) {
+        notes[k] = [{ rule: 'word', severity: 'jali', expected: ref.phonemes.slice(a, z), heard: heard.slice(b[a], b[z]), pos: a, msg: MSG.word_missing() }];
+      }
+    });
+
+    for (const rule of maddOrder) {
+      const seen = maddSeen[rule];
+      if (['MonfaselMaddRule', 'MottaselMaddRule', 'AaredMaddRule', 'BadalMadd'].includes(rule) && seen.length >= 2) {
+        const lens = seen.map((x) => x[1]).filter((n) => n);
+        if (lens.length && Math.max(...lens) - Math.min(...lens) >= 2) {
+          const avg = pyRound(lens.reduce((x, y) => x + y, 0) / lens.length);
+          let w = seen[0][0], bd = -1;
+          for (const [ww, n] of seen) { const d = Math.abs(n - avg); if (d > bd) { bd = d; w = ww; } }
+          notes[w].push({ rule: rule + ':uneven', severity: 'khafi', expected: 'same', heard: lens, pos: null,
+            msg: MSG.madd_uneven({ name: MADD[rule], lens: lens.join(' / ') }) });
+        }
+      }
+    }
+
+    const idx = ref.index || ref.words.map((_, k) => k);
+    const stopsAt = new Set((ref.ends || []).slice(0, -1));
+    return ref.words.map((w, k) => ({ word: w, index: idx[k], stop: stopsAt.has(k),
+      ok: !notes[k].some((n) => n.severity === 'jali') && !notes[k].length, notes: notes[k], madd: maddHeard[k] }));
+  }
+
+  const api = { distance, opcodes, recited, listen, refOf, join, boundaries, stripLen };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.TajweedEngine = api;
+})(typeof self !== 'undefined' ? self : this);
+// Whisper's 80-bin log-mel spectrogram (as faster-whisper's FeatureExtractor
+// with padding=0): 25 ms Hann window, 10 ms hop, centred frames (reflect
+// padding), power spectrum, Slaney mel filters, log10, floor at max-8,
+// then (x+4)/4. Returns { data: Float32Array [80 x frames], frames }.
+(function (root) {
+  const N_FFT = 400, HOP = 160, N_MELS = 80, SR = 16000, NB = N_FFT / 2 + 1;
+  let filters = null, win = null, cosT = null, sinT = null;
+  function setup() {
+    if (filters) return;
+    win = new Float64Array(N_FFT);
+    for (let i = 0; i < N_FFT; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N_FFT); // np.hanning(401)[:-1]
+    // Slaney mel filters (librosa, htk=False, norm='slaney')
+    const fftfreqs = new Float64Array(NB);
+    for (let i = 0; i < NB; i++) fftfreqs[i] = i * SR / N_FFT;
+    const minMel = 0, maxMel = 45.245640471924965;
+    const mels = new Float64Array(N_MELS + 2);
+    for (let i = 0; i < N_MELS + 2; i++) mels[i] = minMel + (maxMel - minMel) * i / (N_MELS + 1);
+    const fSp = 200 / 3, minLogHz = 1000, minLogMel = minLogHz / fSp, logstep = Math.log(6.4) / 27;
+    const melF = new Float64Array(N_MELS + 2);
+    for (let i = 0; i < N_MELS + 2; i++) melF[i] = mels[i] >= minLogMel ? minLogHz * Math.exp(logstep * (mels[i] - minLogMel)) : fSp * mels[i];
+    filters = [];
+    for (let m = 0; m < N_MELS; m++) {
+      const row = new Float64Array(NB);
+      const enorm = 2 / (melF[m + 2] - melF[m]);
+      for (let k = 0; k < NB; k++) {
+        const lower = -(melF[m] - fftfreqs[k]) / (melF[m + 1] - melF[m]);
+        const upper = (melF[m + 2] - fftfreqs[k]) / (melF[m + 2] - melF[m + 1]);
+        row[k] = Math.max(0, Math.min(lower, upper)) * enorm;
+      }
+      filters.push(row);
+    }
+    cosT = new Float64Array(N_FFT * NB); sinT = new Float64Array(N_FFT * NB);
+    for (let k = 0; k < NB; k++) for (let n = 0; n < N_FFT; n++) {
+      const ang = 2 * Math.PI * ((k * n) % N_FFT) / N_FFT;
+      cosT[k * N_FFT + n] = Math.cos(ang); sinT[k * N_FFT + n] = Math.sin(ang);
+    }
+  }
+  function logMel(audio) {
+    setup();
+    const L = audio.length, pad = N_FFT / 2;
+    const padded = new Float64Array(L + 2 * pad);
+    for (let i = 0; i < L; i++) padded[pad + i] = audio[i];
+    for (let i = 1; i <= pad; i++) { padded[pad - i] = audio[Math.min(L - 1, i)]; padded[pad + L - 1 + i] = audio[Math.max(0, L - 1 - i)]; }
+    const frames = Math.floor(L / HOP); // 1 + L/HOP frames, the last one dropped
+    const out = new Float32Array(N_MELS * frames);
+    const fr = new Float64Array(N_FFT), pw = new Float64Array(NB);
+    let mx = -Infinity;
+    const tmp = new Float64Array(N_MELS * frames);
+    for (let t = 0; t < frames; t++) {
+      const o = t * HOP;
+      for (let n = 0; n < N_FFT; n++) fr[n] = padded[o + n] * win[n];
+      for (let k = 0; k < NB; k++) {
+        let re = 0, im = 0; const base = k * N_FFT;
+        for (let n = 0; n < N_FFT; n++) { re += fr[n] * cosT[base + n]; im -= fr[n] * sinT[base + n]; }
+        pw[k] = re * re + im * im;
+      }
+      for (let m = 0; m < N_MELS; m++) {
+        const row = filters[m]; let s = 0;
+        for (let k = 0; k < NB; k++) s += row[k] * pw[k];
+        const v = Math.log10(Math.max(s, 1e-10));
+        tmp[m * frames + t] = v; if (v > mx) mx = v;
+      }
+    }
+    for (let i = 0; i < tmp.length; i++) out[i] = (Math.max(tmp[i], mx - 8) + 4) / 4;
+    return { data: out, frames };
+  }
+  const api = { logMel };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WhisperMel = api;
+})(typeof self !== 'undefined' ? self : this);
+// ---- مصحّح التلاوة (تجريبي): the recitation trainer ----
+// The reader picks a surah (الفاتحة or الإخلاص in this trial), a level
+// (التأسيسي: clear mistakes only - a wrong letter or vowel, a dropped or
+// added sound, a skipped word; المتوسط: also madd, ghunnah, ikhfa, iqlab,
+// idgham, shadda, qalqalah), reads an ayah into the microphone, and gets the
+// words read wrongly underlined in red, with a warning tone. Tapping such a
+// word shows what was heard and plays the word in al-Husary's voice (the
+// app's own قراءة الكلمات timings).
+// Listening is done on the phone itself by HisnLabs Tajweed v2 (Apache-2.0,
+// 23 MB, downloaded once from Hugging Face and kept for offline use) run with
+// onnxruntime-web; its remarks come from TajweedEngine (tajweed-engine part
+// below) checked against precomputed Hafs references (tajweed-data.json).
+(function () {
+  'use strict';
+  const ORT_VER = '1.20.1';
+  const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@' + ORT_VER + '/dist/';
+  const MODEL_URL = 'https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx';
+  const PHONEMES = ['ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ا', 'ۦ', 'ۥ', 'َ', 'ُ', 'ِ', '۪', 'ـ', 'ٲ', 'ڇ', 'ں', '۾', 'ۜ', 'ؙ'];
+  const LEAD = Math.round(16000 * 0.4);
+  const SURAHS = [[1, 'الفاتحة'], [112, 'الإخلاص']];
+  const LEVELS = [['basic', 'المستوى التأسيسي'], ['mid', 'المستوى المتوسط']];
+  // the advisory notice the model's licence asks for (the teacher model it
+  // was distilled from is under the Quran Muaalem Licence): shown before the
+  // first use and always at the foot of the trainer
+  const NOTICE = 'هذا المعلّم القرآني نموذج ذكاء اصطناعي قد يخطئ؛ فهو للإعانة فقط ولا يُعتمد عليه، وليس بديلاً عن معلّمٍ مُتقِنٍ مُجاز؛ لأنّ القرآن لا يُؤخذ إلا بالمشافهة.';
+  const A = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
+
+  let data = null, session = null, ortReady = null;
+  let surah = 1, ayahIdx = 0;
+  let level = 'basic';
+  try { if (typeof store !== 'undefined' && store.get('tj-level')) level = store.get('tj-level'); } catch (e) { /* ignore */ }
+  const results = {};      // 's:a' -> [{index, notes:[...] }]
+  const tempo = [];         // natural madds heard this session
+  let rec = null;           // { stream, recorder, chunks, t0, timer }
+  let busy = false;
+  let box = null;
+
+  function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+  function say(t, err) { const s = box && box.querySelector('.tjStatus'); if (s) { s.textContent = t || ''; s.classList.toggle('err', !!err); } }
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error('script ' + src));
+      document.head.appendChild(s);
+    });
+  }
+  async function fetchWithProgress(url, onP) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('http ' + r.status);
+    const total = +r.headers.get('content-length') || 0;
+    if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+    const reader = r.body.getReader(); const parts = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length; onP(got / total);
+    }
+    const out = new Uint8Array(got); let o = 0;
+    parts.forEach((p) => { out.set(p, o); o += p.length; });
+    return out;
+  }
+  function ensureModel() {
+    if (ortReady) return ortReady;
+    ortReady = (async () => {
+      say('جارٍ تجهيز المصحّح…');
+      if (!window.ort) await loadScript(ORT_BASE + 'ort.min.js');
+      ort.env.wasm.wasmPaths = ORT_BASE;
+      ort.env.wasm.numThreads = 1;
+      const bytes = await fetchWithProgress(MODEL_URL, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٣ ميغابايت): ' + A(Math.round(p * 100)) + '٪'));
+      say('جارٍ تشغيل النموذج…');
+      session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+      say('');
+      return session;
+    })();
+    ortReady.catch(() => { ortReady = null; });
+    return ortReady;
+  }
+  async function ensureData() {
+    if (data) return data;
+    const r = await fetch('tajweed-data.json');
+    data = await r.json();
+    return data;
+  }
+
+  // ---- hearing: audio (16 kHz mono) -> phonetic script, per-symbol confidence and time ----
+  async function hear(audio) {
+    const x = new Float32Array(audio.length + 2 * LEAD);
+    x.set(audio, LEAD);
+    const mel = WhisperMel.logMel(x);
+    const frames = Math.min(3000, Math.floor(mel.frames / 2) * 2);
+    const m = new Float32Array(80 * frames);
+    for (let r = 0; r < 80; r++) m.set(mel.data.subarray(r * mel.frames, r * mel.frames + frames), r * frames);
+    const feeds = {
+      mel: new ort.Tensor('float32', m, [1, 80, frames]),
+      riwaya: new ort.Tensor('int64', BigInt64Array.from([0n]), [1]),
+    };
+    const outMap = await session.run(feeds);
+    const lp = outMap.logprobs || outMap[Object.keys(outMap)[0]];
+    const T = lp.dims[1], V = lp.dims[2], d = lp.data;
+    const step = x.length / 16000 / T;
+    let out = '', probs = [], times = [], prev = 0, last = -1;
+    for (let t = 0; t < T; t++) {
+      let bi = 0, bv = -Infinity;
+      for (let v = 0; v < V; v++) { const z = d[t * V + v]; if (z > bv) { bv = z; bi = v; } }
+      if (bi !== 0) last = t;
+      if (bi !== prev && bi !== 0) {
+        out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000);
+      }
+      prev = bi;
+    }
+    times.push(last >= 0 ? (last + 1) * step - LEAD / 16000 : 0);
+    return { heard: out, probs, times };
+  }
+
+  // ---- the microphone ----
+  async function startRec() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.start();
+    rec = { stream, recorder, chunks, t0: Date.now(), timer: setInterval(() => {
+      const s = Math.floor((Date.now() - rec.t0) / 1000);
+      say('تسجيل… ' + A(s) + ' ث — اقرأ الآية ثم اضغط «انتهيت»');
+      if (s >= 29) stopRec();
+    }, 250) };
+  }
+  function stopRec() {
+    return new Promise((resolve) => {
+      if (!rec) { resolve(null); return; }
+      const r = rec; rec = null;
+      clearInterval(r.timer);
+      r.recorder.onstop = async () => {
+        r.stream.getTracks().forEach((t) => t.stop());
+        try {
+          const blob = new Blob(r.chunks, { type: r.recorder.mimeType || 'audio/webm' });
+          const buf = await blob.arrayBuffer();
+          const ac = new (window.AudioContext || window.webkitAudioContext)();
+          const decoded = await ac.decodeAudioData(buf);
+          try { ac.close(); } catch (e) { /* ignore */ }
+          const len = Math.ceil(decoded.duration * 16000);
+          const off = new OfflineAudioContext(1, Math.max(1, len), 16000);
+          const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+          const out = await off.startRendering();
+          resolve(out.getChannelData(0).slice());
+        } catch (e) { resolve(null); }
+      };
+      try { r.recorder.stop(); } catch (e) { resolve(null); }
+    });
+  }
+
+  function beep() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'sine'; o.frequency.value = 520;
+      g.gain.setValueAtTime(0.0001, ac.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.35, ac.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.35);
+      o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.4);
+      setTimeout(() => { try { ac.close(); } catch (e) { /* ignore */ } }, 600);
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---- what is shown for the chosen level ----
+  function shownNotes(notes) {
+    return level === 'basic' ? notes.filter((n) => n.severity === 'jali') : notes;
+  }
+  function wordNotes(key) {
+    const per = {};
+    (results[key] || []).forEach((w) => { (per[w.index] = per[w.index] || []).push(...w.notes); });
+    return per;
+  }
+
+  // ---- the panel ----
+  function render() {
+    if (!box || !data) return;
+    const ayat = data[surah];
+    const ay = ayat[ayahIdx];
+    const key = surah + ':' + ay.a;
+    box.querySelectorAll('.tjSurahBtn').forEach((b) => b.classList.toggle('on', +b.dataset.s === surah));
+    box.querySelectorAll('.tjLevelBtn').forEach((b) => b.classList.toggle('on', b.dataset.l === level));
+    const per = wordNotes(key);
+    const text = box.querySelector('.tjText');
+    text.innerHTML = '';
+    ay.w.forEach((w, i) => {
+      const s = el('span', 'tjWord', '');
+      s.textContent = w;
+      s.dataset.i = i;
+      const ns = shownNotes(per[i] || []);
+      if (results[key]) s.classList.add(ns.length ? 'bad' : 'good');
+      text.appendChild(s);
+      text.appendChild(document.createTextNode(' '));
+    });
+    text.appendChild(el('span', 'tjNum', '(' + A(ay.a) + ')'));
+    box.querySelector('.tjAyahLabel').textContent = 'سورة ' + SURAHS.find((x) => x[0] === surah)[1] + ' — الآية ' + A(ay.a) + ' من ' + A(ayat.length);
+    box.querySelector('.tjPrev').disabled = ayahIdx === 0;
+    box.querySelector('.tjNext').disabled = ayahIdx === ayat.length - 1;
+    const sum = box.querySelector('.tjSummary');
+    if (results[key]) {
+      const bad = Object.keys(per).filter((i) => shownNotes(per[i]).length).length;
+      sum.textContent = bad ? ('كلمات تحتاج مراجعة: ' + A(bad) + ' — اضغط على الكلمة الحمراء لترى الملاحظة وتسمع لفظها') : 'أحسنت، لم يُلحظ خطأ في هذه الآية';
+      sum.className = 'tjSummary ' + (bad ? 'bad' : 'good');
+    } else { sum.textContent = ''; sum.className = 'tjSummary'; }
+    box.querySelector('.tjNote').innerHTML = '';
+    const btn = box.querySelector('.tjRec');
+    btn.textContent = rec ? 'انتهيت' : (results[key] ? 'أعد قراءة الآية' : 'اقرأ الآية');
+    btn.classList.toggle('recording', !!rec);
+    btn.disabled = busy;
+  }
+  function showWord(i) {
+    const ay = data[surah][ayahIdx];
+    const key = surah + ':' + ay.a;
+    const ns = shownNotes(wordNotes(key)[i] || []);
+    const note = box.querySelector('.tjNote');
+    note.innerHTML = '';
+    const head = el('div', 'tjNoteWord'); head.textContent = ay.w[i]; note.appendChild(head);
+    if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
+    else if (results[key]) note.appendChild(el('div', 'tjNoteLine ok', 'قُرئت صحيحة'));
+    // the word in al-Husary's voice (the app's قراءة الكلمات)
+    try {
+      if (typeof wbwPlayGroup === 'function') {
+        if (typeof wbwStop === 'function') wbwStop();
+        wbwToken++; wbwPending = [{ surah, ayah: ay.a, idx: i, range: null }];
+        wbwPlayGroup(wbwToken);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  async function onRec() {
+    if (busy) return;
+    const ay = data[surah][ayahIdx];
+    const key = surah + ':' + ay.a;
+    if (!rec) {
+      try {
+        await ensureModel();
+      } catch (e) {
+        say('تعذّر تحميل نموذج الاستماع. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة.', true); return;
+      }
+      try { await startRec(); } catch (e) { say('لم يُسمح باستعمال الميكروفون. اسمح له من إعدادات المتصفح ثم أعد المحاولة.', true); return; }
+      render();
+      return;
+    }
+    busy = true; render();
+    say('جارٍ الاستماع إلى قراءتك…');
+    const audio = await stopRec();
+    if (!audio || audio.length < 16000 * 0.5) { busy = false; say('التسجيل قصير جداً أو تعذّرت قراءته، أعد المحاولة.', true); render(); return; }
+    try {
+      const h = await hear(audio);
+      if (!h.heard || h.heard.length < 3) { busy = false; say('لم يُسمع كلام واضح. اقترب من الميكروفون وأعد المحاولة.', true); render(); return; }
+      const ref = TajweedEngine.recited(ay, h.heard);
+      const res = TajweedEngine.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, tempo });
+      results[key] = res.map((w) => ({ index: w.index, notes: w.notes }));
+      busy = false; say('');
+      render();
+      const per = wordNotes(key);
+      if (Object.keys(per).some((i) => shownNotes(per[i]).length)) beep();
+    } catch (e) {
+      busy = false; say('حدث خطأ أثناء التحليل: ' + (e && e.message ? e.message : e), true); render();
+    }
+  }
+
+  function build() {
+    box = el('div', '', '');
+    box.id = 'tjOverlay';
+    box.innerHTML =
+      '<div class="tjHead"><span class="tjTitle">مصحّح التلاوة <small>(تجريبي)</small></span><button class="tjClose" aria-label="إغلاق">✕</button></div>' +
+      '<div class="tjBody">' +
+      '<div class="tjRow">' + SURAHS.map(([s, n]) => '<button class="tjSurahBtn" data-s="' + s + '">' + n + '</button>').join('') + '</div>' +
+      '<div class="tjRow">' + LEVELS.map(([l, n]) => '<button class="tjLevelBtn" data-l="' + l + '">' + n + '</button>').join('') + '</div>' +
+      '<div class="tjAyahLabel"></div>' +
+      '<div class="tjCard"><div class="tjText"></div></div>' +
+      '<div class="tjNav"><button class="tjPrev">→ السابقة</button><button class="tjRec">اقرأ الآية</button><button class="tjNext">التالية ←</button></div>' +
+      '<div class="tjStatus"></div>' +
+      '<div class="tjSummary"></div>' +
+      '<div class="tjNote"></div>' +
+      '<div class="tjNotice">' + NOTICE + '</div>' +
+      '<div class="tjFoot">قراءة حفص. يعمل دون إنترنت بعد تحميل نموذج الاستماع أول مرة. نموذج الاستماع: HisnLabs Tajweed v2 (المستخلص من نموذج «المعلّم القرآني» لـ obadx).</div>' +
+      '<div class="tjFirst"><div class="tjFirstCard"><div class="tjFirstTitle">تنبيه قبل الاستعمال</div><div class="tjFirstText">' + NOTICE + '</div><button class="tjFirstOk">فهمت</button></div></div>' +
+      '</div>';
+    document.body.appendChild(box);
+    box.querySelector('.tjClose').addEventListener('click', () => close(true));
+    box.querySelectorAll('.tjSurahBtn').forEach((b) => b.addEventListener('click', () => { if (rec || busy) return; surah = +b.dataset.s; ayahIdx = 0; render(); }));
+    box.querySelectorAll('.tjLevelBtn').forEach((b) => b.addEventListener('click', () => { level = b.dataset.l; try { store.set('tj-level', level); } catch (e) { /* ignore */ } render(); }));
+    box.querySelector('.tjPrev').addEventListener('click', () => { if (rec || busy) return; ayahIdx = Math.max(0, ayahIdx - 1); render(); });
+    box.querySelector('.tjNext').addEventListener('click', () => { if (rec || busy) return; ayahIdx = Math.min(data[surah].length - 1, ayahIdx + 1); render(); });
+    box.querySelector('.tjRec').addEventListener('click', onRec);
+    box.querySelector('.tjFirstOk').addEventListener('click', () => {
+      box.querySelector('.tjFirst').style.display = 'none';
+      try { store.set('tj-notice', '1'); } catch (e) { /* ignore */ }
+    });
+    let seen = false;
+    try { seen = store.get('tj-notice') === '1'; } catch (e) { /* ignore */ }
+    if (seen) box.querySelector('.tjFirst').style.display = 'none';
+    box.querySelector('.tjText').addEventListener('click', (e) => { const w = e.target.closest('.tjWord'); if (w) showWord(+w.dataset.i); });
+  }
+  function layer() { close(false); }
+  async function open() {
+    if (!box) build();
+    box.classList.add('show');
+    try { if (typeof pushBackLayer === 'function') pushBackLayer(layer); } catch (e) { /* ignore */ }
+    try { await ensureData(); } catch (e) { say('تعذّر تحميل بيانات السور.', true); return; }
+    render();
+    // start fetching the model in the background, so the first reading doesn't wait for it
+    ensureModel().catch(() => say('تعذّر تحميل نموذج الاستماع الآن. سيُعاد المحاولة عند الضغط على «اقرأ الآية».', true));
+  }
+  function close(dropStep) {
+    if (rec) stopRec();
+    if (box) box.classList.remove('show');
+    try { if (typeof wbwStop === 'function') wbwStop(); } catch (e) { /* ignore */ }
+    if (dropStep) { try { dropBackLayer(layer); } catch (e) { /* ignore */ } }
+  }
+  window.TajweedTrainer = { open };
+})();
