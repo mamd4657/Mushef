@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v192';
+const CACHE_NAME = 'mushaf-cache-v193';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -13,8 +13,8 @@ const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'qu
 // مصحّح التلاوة: its listening model (Hugging Face) and the onnxruntime-web
 // files (jsDelivr) are kept in their own cache once fetched, so the trainer
 // works offline afterwards and an app update doesn't download them again.
-const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v1';
-const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net'];
+const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v2';
+const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net', 'unpkg.com'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));
   self.skipWaiting();
@@ -40,7 +40,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(TAJWEED_CACHE_NAME).then((cache) =>
         cache.match(event.request.url).then((cached) => cached || fetch(event.request).then((resp) => {
-          if (resp && (resp.ok || resp.type === 'opaque')) cache.put(event.request.url, resp.clone()).catch(() => {});
+          if (resp && resp.ok) cache.put(event.request.url, resp.clone()).catch(() => {});
           return resp;
         }))
       )

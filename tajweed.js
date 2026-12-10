@@ -481,8 +481,11 @@
 (function () {
   'use strict';
   const ORT_VER = '1.20.1';
-  const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@' + ORT_VER + '/dist/';
-  const MODEL_URL = 'https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx';
+  // two copies of the runtime and of the model, tried in turn
+  const ORT_BASES = ['https://cdn.jsdelivr.net/npm/onnxruntime-web@' + ORT_VER + '/dist/',
+    'https://unpkg.com/onnxruntime-web@' + ORT_VER + '/dist/'];
+  const MODEL_URLS = ['https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx',
+    'https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx?download=true'];
   const PHONEMES = ['ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ا', 'ۦ', 'ۥ', 'َ', 'ُ', 'ِ', '۪', 'ـ', 'ٲ', 'ڇ', 'ں', '۾', 'ۜ', 'ؙ'];
   const LEAD = Math.round(16000 * 0.4);
   const SURAHS = [[1, 'الفاتحة'], [112, 'الإخلاص']];
@@ -506,10 +509,16 @@
   function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
   function say(t, err) { const s = box && box.querySelector('.tjStatus'); if (s) { s.textContent = t || ''; s.classList.toggle('err', !!err); } }
 
+  // says which step failed and the browser's own reason, so a screenshot is enough to diagnose
+  function modelErr(e) {
+    const st = e && e.tjStage;
+    const what = st === 'ort' ? 'تعذّر تحميل محرّك التشغيل.' : st === 'model' ? 'تعذّر تنزيل نموذج الاستماع.' : st === 'session' ? 'نُزّل النموذج لكن تعذّر تشغيله على هذا الجهاز.' : 'تعذّر تجهيز نموذج الاستماع.';
+    return what + ' (السبب: ' + ((e && e.message) || e) + ')';
+  }
   function loadScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = src; s.onload = res; s.onerror = () => rej(new Error('script ' + src));
+      s.crossOrigin = 'anonymous'; s.src = src; s.onload = res; s.onerror = () => rej(new Error('script ' + src));
       document.head.appendChild(s);
     });
   }
@@ -532,12 +541,21 @@
     if (ortReady) return ortReady;
     ortReady = (async () => {
       say('جارٍ تجهيز المصحّح…');
-      if (!window.ort) await loadScript(ORT_BASE + 'ort.min.js');
-      ort.env.wasm.wasmPaths = ORT_BASE;
+      const fail = (stage, errs) => { const e = new Error(stage + ': ' + errs.map((x) => (x && x.message) || String(x)).join(' | ')); e.tjStage = stage; return e; };
+      let base = null; const errs = [];
+      for (const b of ORT_BASES) {
+        try { if (!window.ort) await loadScript(b + 'ort.min.js'); base = b; break; } catch (e) { errs.push(e); }
+      }
+      if (!base || !window.ort) throw fail('ort', errs);
+      ort.env.wasm.wasmPaths = base;
       ort.env.wasm.numThreads = 1;
-      const bytes = await fetchWithProgress(MODEL_URL, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٣ ميغابايت): ' + A(Math.round(p * 100)) + '٪'));
+      let bytes = null; const errs2 = [];
+      for (const u of MODEL_URLS) {
+        try { bytes = await fetchWithProgress(u, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٣ ميغابايت): ' + A(Math.round(p * 100)) + '٪')); break; } catch (e) { errs2.push(e); }
+      }
+      if (!bytes) throw fail('model', errs2);
       say('جارٍ تشغيل النموذج…');
-      session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+      try { session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] }); } catch (e) { throw fail('session', [e]); }
       say('');
       return session;
     })();
@@ -704,7 +722,7 @@
       try {
         await ensureModel();
       } catch (e) {
-        say('تعذّر تحميل نموذج الاستماع. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة.', true); return;
+        say(modelErr(e), true); return;
       }
       try { await startRec(); } catch (e) { say('لم يُسمح باستعمال الميكروفون. اسمح له من إعدادات المتصفح ثم أعد المحاولة.', true); return; }
       render();
@@ -771,7 +789,7 @@
     try { await ensureData(); } catch (e) { say('تعذّر تحميل بيانات السور.', true); return; }
     render();
     // start fetching the model in the background, so the first reading doesn't wait for it
-    ensureModel().catch(() => say('تعذّر تحميل نموذج الاستماع الآن. سيُعاد المحاولة عند الضغط على «اقرأ الآية».', true));
+    ensureModel().catch((e) => say(modelErr(e) + ' سيُعاد المحاولة عند الضغط على «اقرأ الآية».', true));
   }
   function close(dropStep) {
     if (rec) stopRec();
