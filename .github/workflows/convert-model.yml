@@ -1,0 +1,55 @@
+name: Prepare the recitation-trainer model
+
+# Downloads HisnLabs Tajweed v2 (Apache-2.0) from Hugging Face, makes the int8
+# copy runnable in onnxruntime-web (tools/convert_model.py), checks it against
+# the full-precision model and in onnxruntime-web itself, then commits it to
+# model/ so the app loads it from this site.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/convert_model.py'
+      - 'tools/check_model*'
+      - '.github/workflows/convert-model.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Tools
+        run: |
+          pip install onnx==1.16.2 onnxruntime==1.20.1 numpy
+          mkdir -p /tmp/ortweb && cd /tmp/ortweb && npm init -y >/dev/null && npm install onnxruntime-web@1.20.1
+      - name: Download
+        run: |
+          mkdir -p /tmp/m
+          curl -fL -o /tmp/m/model-int8.onnx https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx
+          curl -fL -o /tmp/m/model-fp32.onnx https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-fp32.onnx
+          ls -l /tmp/m
+      - name: Convert
+        run: |
+          mkdir -p model
+          python tools/convert_model.py /tmp/m/model-int8.onnx model/tajweed-v2-int8-web.onnx
+          ls -l model
+      - name: Check against fp32
+        run: cd /tmp/m && python $GITHUB_WORKSPACE/tools/check_model.py $GITHUB_WORKSPACE/model/tajweed-v2-int8-web.onnx model-fp32.onnx
+      - name: Check in onnxruntime-web
+        run: cd /tmp/m && NODE_PATH=/tmp/ortweb/node_modules node $GITHUB_WORKSPACE/tools/check_model_web.js $GITHUB_WORKSPACE/model/tajweed-v2-int8-web.onnx
+      - name: Commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add model/tajweed-v2-int8-web.onnx
+          if git diff --cached --quiet; then echo 'no change'; exit 0; fi
+          git commit -m 'Recitation trainer: web-ready listening model (ConvInteger replaced by Conv)'
+          git push
