@@ -151,7 +151,12 @@
     return x.length < y.length;
   }
   // the passage as actually delivered: where the reciter stopped and restarted
-  function recited(ayah, heard, back = 4, margin = 3) {
+  // times (optional, one per heard symbol plus the end, in seconds) lets a
+  // stop that saves only two edits still count, when the reader really
+  // paused there: «بِسمْ | ءَللَاه…» differs from the joined reading by just
+  // a vowel and a hamza, under the usual margin of three. Without times the
+  // result is exactly the reference rule engine's.
+  function recited(ayah, heard, back = 4, margin = 3, times = null, pause = 0.3) {
     heard = heard.replace(/ /g, '');
     const nW = ayah.w.length;
     const cache = {};
@@ -161,10 +166,12 @@
     let best = cost(phr);
     for (;;) {
       const cands = [];
+      const at = [];   // index of the new segment in each candidate
       phr.forEach(([a, b], i) => {
         for (let k = a + 1; k < b; k++) {
           for (let j = Math.max(a + 1, k - back); j <= k; j++) {
             cands.push(phr.slice(0, i).concat([[a, k], [j, b]], phr.slice(i + 1)));
+            at.push(i + 1);
           }
         }
       });
@@ -175,7 +182,28 @@
         const c = cost(x);
         if (bc === null || c < bc || (c === bc && lexLess(x, bx))) { bc = c; bx = x; }
       }
-      if (bc > best - margin) break;
+      if (bc > best - margin) {
+        if (!times || times.length !== heard.length + 1) break;
+        // a two-edit stop, accepted only where the recording has a pause
+        // madd lengths are left out here: at a stop the madd may be 2, 4 or 6
+        const sq = (t) => t.replace(/([اۥۦ])\1+/g, '$1');
+        const hq = sq(heard);
+        const costQ = (x) => distance(sq(x.map(([a, b]) => ref(a, b).phonemes).join('')), hq);
+        const bestQ = costQ(phr);
+        let pc = null, px = null;
+        cands.forEach((x, n) => {
+          const c = costQ(x);
+          if (c > bestQ - 2 || (pc !== null && !(c < pc || (c === pc && lexLess(x, px))))) return;
+          const pre = x.slice(0, at[n]).map(([a, b]) => ref(a, b).phonemes).join('');
+          const full = pre + x.slice(at[n]).map(([a, b]) => ref(a, b).phonemes).join('');
+          const h = boundaries(full, heard)[pre.length];
+          for (let q = Math.max(1, h - 2); q <= Math.min(heard.length, h + 1); q++) {
+            if (times[q] - times[q - 1] >= pause) { pc = c; px = x; break; }
+          }
+        });
+        if (px === null) break;
+        bc = cost(px); bx = px;
+      }
       best = bc; phr = bx;
     }
     return join(phr.map(([a, b]) => [ref(a, b), a]));
@@ -749,7 +777,7 @@
     try {
       const h = await hear(audio);
       if (!h.heard || h.heard.length < 3) { busy = false; say('لم يُسمع كلام واضح. اقترب من الميكروفون وأعد المحاولة.', true); render(); return; }
-      const ref = TajweedEngine.recited(ay, h.heard);
+      const ref = TajweedEngine.recited(ay, h.heard, 4, 3, h.times);
       const res = TajweedEngine.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, tempo });
       results[key] = res.map((w) => ({ index: w.index, notes: w.notes }));
       busy = false; say('');
