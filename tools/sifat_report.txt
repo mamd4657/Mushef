@@ -1,0 +1,83 @@
+groups judged 44, agreeing with the expected 37
+  confidence >= 0.6: 44 judged, 7 would be false remarks
+  confidence >= 0.7: 44 judged, 7 would be false remarks
+  confidence >= 0.8: 44 judged, 7 would be false remarks
+  confidence >= 0.9: 44 judged, 7 would be false remarks
+
+1:1  بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
+  ref:   بِسمِللَااهِررَحمَاانِررَحِۦۦۦۦم
+  heard: بِسمِللَااهِررَحمَاانِررَحِۦۦۦۦم   (same)
+    للَ      want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    ررَ      want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    ررَ      want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+1:2  ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ
+  ref:   ءَلحَمدُلِللَااهِرَببِلعَاالَمِۦۦۦۦن
+  heard: ءَلحَمدُلِللَااهِرَببِلعَاالَمِۦۦۦۦن   (same)
+    ل        want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لِ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    للَ      want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    رَ       want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+    ل        want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 0.99  avg-heavy 0.00  ok
+1:3  ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
+  ref:   ءَررَحمَاانِررَحِۦۦۦۦم
+  heard: ءَررَحمَاانِررَحِۦۦۦۦم   (same)
+    ررَ      want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    ررَ      want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+1:4  مَـٰلِكِ يَوْمِ ٱلدِّينِ
+  ref:   مَاالِكِيَومِددِۦۦۦۦن
+  heard: مَاالِكِيَومِددِۦۦۦۦن   (same)
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لِ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+1:5  إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ
+  ref:   ءِييَااكَنَعبُدُوَءِييَااكَنَستَعِۦۦۦۦن
+  heard: ءِييَااكَنَعبُدُوَءِييَااكَنَستَعِۦۦۦۦن   (same)
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    اا       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+1:6  ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ
+  ref:   ءِهدِنَصصِرَااطَلمُستَقِۦۦۦۦم
+  heard: ءِهدِنَصصِرَااطَلمُستَقِۦۦۦۦم   (same)
+    رَ       want تفخيم  heard تفخيم  conf 1.00  nonblank 1.00  avg-heavy 1.00  ok
+    اا       want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.41  WRONG
+    ل        want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+1:7  صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ
+  ref:   صِرَااطَللَذِۦۦنَءَنعَمتَعَلَيهِمغَيرِلمَغضُۥۥبِعَلَيهِموَلَضضَااااااللِۦۦۦۦن
+  heard: صِرَااطَللَذِۦۦنَءَنعَمتَعَلَيهِمغَيرِلمَغضُۥۥبِعَلَيهِموَلَضضَااااللِۦۦۦۦن
+    رَ       want تفخيم  heard تفخيم  conf 1.00  nonblank 0.84  avg-heavy 1.00  ok
+    اا       want تفخيم  heard ترقيق  conf 1.00  nonblank 0.72  avg-heavy 0.21  WRONG
+    للَ      want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    رِ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    ل        want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    اااااا   want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.02  WRONG
+    للِ      want ترقيق  heard ترقيق  conf 1.00  nonblank 0.02  avg-heavy 0.01  ok
+112:1  قُلْ هُوَ ٱللَّهُ أَحَدٌ
+  ref:   قُلهُوَللَااهُءَحَدڇ
+  heard: قُلهُوَللَااهُءَحَدڇ   (same)
+    ل        want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    للَ      want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.69  WRONG
+    اا       want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  WRONG
+112:2  ٱللَّهُ ٱلصَّمَدُ
+  ref:   ءَللَااهُصصَمَدڇ
+  heard: ءَللَااهُصصَمَدڇ   (same)
+    للَ      want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.77  WRONG
+    اا       want تفخيم  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  WRONG
+112:3  لَمْ يَلِدْ وَلَمْ يُولَدْ
+  ref:   لَميَلِدڇوَلَميُۥۥلَدڇ
+  heard: لَميَلِدڇوَلَميُۥۥلَدڇ   (same)
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 0.93  avg-heavy 0.00  ok
+    لِ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+112:4  وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ
+  ref:   وَلَميَكُللَهُۥۥكُفُوَنءَحَدڇ
+  heard: وَلَميَكُللَهُۥۥكُفُوَنءَحَدڇ   (same)
+    لَ       want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok
+    للَ      want ترقيق  heard ترقيق  conf 1.00  nonblank 1.00  avg-heavy 0.00  ok

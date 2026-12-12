@@ -1,8 +1,21 @@
 
 [notice] A new release of pip is available: 26.3 -> 26.3.1
 [notice] To update, run: pip install --upgrade pip
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
 total 80600
--rw-r--r-- 1 runner runner 82532292 Dec 12 13:06 model.safetensors
+-rw-r--r-- 1 runner runner 82532292 Dec 12 13:09 model.safetensors
 safetensors keys (heads): ['heads.ghonna.bias', 'heads.ghonna.weight', 'heads.hams_or_jahr.bias', 'heads.hams_or_jahr.weight', 'heads.istitala.bias', 'heads.istitala.weight', 'heads.itbaq.bias', 'heads.itbaq.weight', 'heads.phonemes.bias', 'heads.phonemes.weight', 'heads.qalqla.bias', 'heads.qalqla.weight', 'heads.safeer.bias', 'heads.safeer.weight', 'heads.shidda_or_rakhawa.bias', 'heads.shidda_or_rakhawa.weight', 'heads.tafashie.bias', 'heads.tafashie.weight', 'heads.tafkheem_or_taqeeq.bias', 'heads.tafkheem_or_taqeeq.weight', 'heads.tikraar.bias', 'heads.tikraar.weight']
 tafkheem head (4, 512) phoneme head (43, 512)
 model outputs: ['logprobs']
@@ -10,9 +23,13 @@ hidden state tensor: /layer_norm/LayerNormalization_output_0
 hidden (1, 300, 512) tafkheem (1, 300, 4) phoneme head rebuilt: argmax agreement 1.0
 saved model/tajweed-v2-sifat.onnx
 total 50600
--rw-r--r-- 1 runner runner 25902243 Dec 12 13:05 tajweed-v2-int8-web.onnx
--rw-r--r-- 1 runner runner 25910788 Dec 12 13:06 tajweed-v2-sifat.onnx
+-rw-r--r-- 1 runner runner 25902243 Dec 12 13:09 tajweed-v2-int8-web.onnx
+-rw-r--r-- 1 runner runner 25910788 Dec 12 13:09 tajweed-v2-sifat.onnx
 outputs: [ 'logprobs', 'tafkheem' ]
 logprobs [ 1, 200, 43 ] tafkheem [ 1, 200, 4 ]
 onnxruntime-web ok
-/home/runner/work/_temp/236fe1f0-d216-4ebc-bc57-8934ff67e25d.sh: line 15: ffmpeg: command not found
+groups judged 44, agreeing with the expected 37
+  confidence >= 0.6: 44 judged, 7 would be false remarks
+  confidence >= 0.7: 44 judged, 7 would be false remarks
+  confidence >= 0.8: 44 judged, 7 would be false remarks
+  confidence >= 0.9: 44 judged, 7 would be false remarks
