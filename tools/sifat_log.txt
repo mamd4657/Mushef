@@ -2,15 +2,17 @@
 [notice] A new release of pip is available: 26.3 -> 26.3.1
 [notice] To update, run: pip install --upgrade pip
 total 80600
--rw-r--r-- 1 runner runner 82532292 Dec 12 13:01 model.safetensors
+-rw-r--r-- 1 runner runner 82532292 Dec 12 13:06 model.safetensors
 safetensors keys (heads): ['heads.ghonna.bias', 'heads.ghonna.weight', 'heads.hams_or_jahr.bias', 'heads.hams_or_jahr.weight', 'heads.istitala.bias', 'heads.istitala.weight', 'heads.itbaq.bias', 'heads.itbaq.weight', 'heads.phonemes.bias', 'heads.phonemes.weight', 'heads.qalqla.bias', 'heads.qalqla.weight', 'heads.safeer.bias', 'heads.safeer.weight', 'heads.shidda_or_rakhawa.bias', 'heads.shidda_or_rakhawa.weight', 'heads.tafashie.bias', 'heads.tafashie.weight', 'heads.tafkheem_or_taqeeq.bias', 'heads.tafkheem_or_taqeeq.weight', 'heads.tikraar.bias', 'heads.tikraar.weight']
 tafkheem head (4, 512) phoneme head (43, 512)
 model outputs: ['logprobs']
 hidden state tensor: /layer_norm/LayerNormalization_output_0
 hidden (1, 300, 512) tafkheem (1, 300, 4) phoneme head rebuilt: argmax agreement 1.0
-Traceback (most recent call last):
-  File "/home/runner/work/Mushef/Mushef/tools/sifat_head.py", line 92, in <module>
-    onnx.checker.check_model(m)
-  File "/opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages/onnx/checker.py", line 179, in check_model
-    C.check_model(
-onnx.onnx_cpp2py_export.checker.ValidationError: Field 'shape' of 'type' is required but missing.
+saved model/tajweed-v2-sifat.onnx
+total 50600
+-rw-r--r-- 1 runner runner 25902243 Dec 12 13:05 tajweed-v2-int8-web.onnx
+-rw-r--r-- 1 runner runner 25910788 Dec 12 13:06 tajweed-v2-sifat.onnx
+outputs: [ 'logprobs', 'tafkheem' ]
+logprobs [ 1, 200, 43 ] tafkheem [ 1, 200, 4 ]
+onnxruntime-web ok
+/home/runner/work/_temp/236fe1f0-d216-4ebc-bc57-8934ff67e25d.sh: line 15: ffmpeg: command not found
