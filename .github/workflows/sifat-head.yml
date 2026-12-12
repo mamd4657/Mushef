@@ -1,0 +1,61 @@
+name: Recitation trainer - tafkhim head
+
+# Adds the tafkhim / tarqiq head (from HisnLabs' model.safetensors) to the web
+# model as a second output (tools/sifat_head.py), runs it in onnxruntime-web,
+# tries it on al-Husary's recitation of the trainer's surahs
+# (tools/sifat_test.py), and commits the model, the report and the log.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/sifat_head.py'
+      - 'tools/sifat_test.py'
+      - 'tools/check_sifat_web.js'
+      - '.github/workflows/sifat-head.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sifat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build and test
+        shell: bash
+        run: |
+          set -o pipefail
+          LOG=tools/sifat_log.txt
+          : > $LOG
+          {
+            pip install -q onnx==1.16.2 onnxruntime==1.20.1 numpy safetensors
+            mkdir -p /tmp/ortweb && (cd /tmp/ortweb && npm init -y >/dev/null && npm install -s onnxruntime-web@1.20.1)
+            mkdir -p /tmp/m /tmp/a
+            curl -fsSL -o /tmp/m/model.safetensors https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/model.safetensors
+            ls -l /tmp/m
+            python tools/sifat_head.py model/tajweed-v2-int8-web.onnx /tmp/m/model.safetensors model/tajweed-v2-sifat.onnx
+            ls -l model
+            NODE_PATH=/tmp/ortweb/node_modules node tools/check_sifat_web.js model/tajweed-v2-sifat.onnx
+            for k in 001001 001002 001003 001004 001005 001006 001007 112001 112002 112003 112004; do
+              curl -fsSL -o /tmp/a/$k.mp3 https://everyayah.com/data/Husary_128kbps/$k.mp3 || curl -fsSL -o /tmp/a/$k.mp3 https://everyayah.com/data/Husary_64kbps/$k.mp3 || echo "no audio $k"
+              [ -f /tmp/a/$k.mp3 ] && ffmpeg -loglevel error -y -i /tmp/a/$k.mp3 -ar 16000 -ac 1 -sample_fmt s16 /tmp/a/$k.wav
+            done
+            python tools/sifat_test.py model/tajweed-v2-sifat.onnx tajweed-data.json /tmp/a tools/sifat_report.txt
+          } 2>&1 | tee -a $LOG
+      - name: Commit
+        if: always()
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tools/sifat_log.txt
+          [ -f tools/sifat_report.txt ] && git add tools/sifat_report.txt
+          [ -f model/tajweed-v2-sifat.onnx ] && git add model/tajweed-v2-sifat.onnx
+          if git diff --cached --quiet; then echo 'no change'; exit 0; fi
+          git commit -m 'Recitation trainer: tafkhim head added to the web model, with its test report'
+          git pull --rebase && git push
