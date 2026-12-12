@@ -166,6 +166,13 @@
     const cost = (phr) => distance(phr.map(([a, b]) => ref(a, b).phonemes).join(''), heard);
     let phr = [[0, nW]];
     let best = cost(phr);
+    if (times) {
+      // the reader may have read only the start of the ayah and stopped:
+      // then only what was read is judged (the rest is left unjudged)
+      let kb = 0, cb = best;
+      for (let k = 1; k < nW; k++) { const c = cost([[0, k]]); if (c < cb) { cb = c; kb = k; } }
+      if (kb && cb <= best - margin) { phr = [[0, kb]]; best = cb; }
+    }
     for (;;) {
       const cands = [];
       const at = [];   // index of the new segment in each candidate
@@ -790,6 +797,7 @@
     box.querySelectorAll('.tjSurahBtn').forEach((b) => b.classList.toggle('on', +b.dataset.s === surah));
     box.querySelectorAll('.tjLevelBtn').forEach((b) => b.classList.toggle('on', b.dataset.l === level));
     const per = wordNotes(key);
+    const read = new Set((results[key] || []).map((w) => w.index));   // words the reader got to
     const text = box.querySelector('.tjText');
     text.innerHTML = '';
     ay.w.forEach((w, i) => {
@@ -797,7 +805,7 @@
       s.textContent = w;
       s.dataset.i = i;
       const ns = shownNotes(per[i] || []);
-      if (results[key]) s.classList.add(ns.length ? 'bad' : 'good');
+      if (results[key]) s.classList.add(!read.has(i) ? 'skip' : ns.length ? 'bad' : 'good');
       text.appendChild(s);
       text.appendChild(document.createTextNode(' '));
     });
@@ -824,11 +832,13 @@
     const note = box.querySelector('.tjNote');
     note.innerHTML = '';
     const head = el('div', 'tjNoteWord'); head.textContent = ay.w[i]; note.appendChild(head);
-    if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
+    const read = (results[key] || []).some((w) => w.index === i);
+    if (results[key] && !read) note.appendChild(el('div', 'tjNoteLine doubt', 'لم تصل إليها في قراءتك، فلم تُفحص'));
+    else if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
     else if (results[key]) note.appendChild(el('div', 'tjNoteLine ok', 'قُرئت صحيحة'));
     const mine = (results[key] || []).filter((w) => w.index === i);
     const heard = mine.map((w) => readable(w.heard)).filter(Boolean).join(' | ');
-    if (results[key]) note.appendChild(el('div', 'tjNoteHeard', 'سمعتُ: ' + (heard || '—')));
+    if (results[key] && read) note.appendChild(el('div', 'tjNoteHeard', 'سمعتُ: ' + (heard || '—')));
     // for the trial: how heavy the model heard each ر / ل of the word
     [].concat(...mine.map((w) => w.tk || [])).forEach((t) => note.appendChild(el('div', 'tjNoteHeard',
       'تفخيم ' + t.name + ' كما سمعتُه: ' + A(Math.round(t.share * 100)) + '٪ (الصواب: ' + (t.want ? 'تفخيم' : 'ترقيق') + ')')));
