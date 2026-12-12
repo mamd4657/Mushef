@@ -73,7 +73,7 @@ g.node.extend([
     helper.make_node('Add', ['tafkheem_mm', 'tafkheem_head_b'], ['tafkheem_logits'], name='tafkheem_add'),
     helper.make_node('LogSoftmax', ['tafkheem_logits'], ['tafkheem'], axis=-1, name='tafkheem_lsm'),
 ])
-g.output.append(helper.make_tensor_value_info('tafkheem', TensorProto.FLOAT, None))
+g.output.append(helper.make_tensor_value_info('tafkheem', TensorProto.FLOAT, ['batch', 'frames', 4]))
 
 # check: the phoneme head rebuilt on the hidden state matches the model's output
 chk = onnx.ModelProto()
