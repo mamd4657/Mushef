@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v197';
+const CACHE_NAME = 'mushaf-cache-v198';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -13,7 +13,7 @@ const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'qu
 // مصحّح التلاوة: its listening model (model/*.onnx on this site) and the onnxruntime-web
 // files (jsDelivr) are kept in their own cache once fetched, so the trainer
 // works offline afterwards and an app update doesn't download them again.
-const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v3';
+const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v4';
 const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net', 'unpkg.com'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));

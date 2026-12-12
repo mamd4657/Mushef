@@ -126,21 +126,23 @@
     return {
       words: ayah.w.slice(a, b), phonemes: r.ph, spans: r.sp.map((x) => x.slice()),
       units: r.u.map((u) => ({ s: u[0], e: u[1], kind: u[2], word: u[3], golden: u[4], allowed: u[5].slice(), rule: u[6], char: u[7] })),
+      sf: (r.sf || []).map((x) => x.slice()),
     };
   }
   function join(parts) {
-    let words = [], ph = '', spans = [], units = [], index = [];
+    let words = [], ph = '', spans = [], units = [], index = [], sf = [];
     for (const [r, a] of parts) {
       const o = ph.length, w0 = words.length;
       words = words.concat(r.words);
       r.words.forEach((_, k) => index.push(a + k));
       r.spans.forEach(([x, y]) => spans.push([x + o, y + o]));
       r.units.forEach((u) => units.push(Object.assign({}, u, { s: u.s + o, e: u.e + o, word: u.word + w0 })));
+      (r.sf || []).forEach(([x, y, t]) => sf.push([x + o, y + o, t]));
       ph += r.phonemes;
     }
     const ends = []; let k = 0;
     for (const [r] of parts) { k += r.words.length; ends.push(k - 1); }
-    return { words, phonemes: ph, spans, units, index, stops: ends.slice(0, -1).map((e) => index[e]),
+    return { words, phonemes: ph, spans, units, index, sf, stops: ends.slice(0, -1).map((e) => index[e]),
       restarts: parts.map((p) => p[1]), ends, riwaya: 'hafs' };
   }
   function lexLess(x, y) {
@@ -448,6 +450,41 @@
   }
 
   const api = { distance, opcodes, recited, listen, refOf, join, boundaries, stripLen };
+  // tafkhim / tarqiq of ر and ل, from the model's tafkhim head.
+  // tf: log probs per frame [T x 4] (0 blank, 1 mofakham, 2 moraqaq,
+  // 3 low_mofakham); frames: the frame of each heard symbol. For each ر / ل
+  // sound group the head's heavy share is averaged over the frames of the
+  // heard group; a remark is made only when it clearly says the opposite of
+  // the text (under 0.3 for a heavy letter, over 0.7 for a light one). The
+  // alif is left out: it follows the letter before it, which is judged.
+  // Tried on al-Husary's Fatiha and Ikhlas: every ر and ل agreed.
+  function tafkhimNotes(ref, heard, frames, tf) {
+    const out = ref.words.map(() => []);
+    if (!tf || !ref.sf || !frames || frames.length !== heard.length) return out;
+    const T = tf.length / 4, bd = boundaries(ref.phonemes, heard);
+    for (const [s0, e0, want] of ref.sf) {
+      const letter = ref.phonemes[s0];
+      if (letter !== 'ر' && letter !== 'ل') continue;
+      const hs = bd[s0], he = bd[e0];
+      if (he <= hs || heard.slice(hs, he).indexOf(letter) < 0) continue;   // a wrong letter is already a remark
+      const a = frames[hs], z = Math.min(T, Math.max(a + 1, he < frames.length ? frames[he] : frames[he - 1] + 4));
+      let heavy = 0, light = 0, peak = 0;
+      for (let t = a; t < z; t++) {
+        const pb = Math.exp(tf[t * 4]), pm = Math.exp(tf[t * 4 + 1]) + Math.exp(tf[t * 4 + 3]), pr = Math.exp(tf[t * 4 + 2]);
+        heavy += pm; light += pr; peak = Math.max(peak, 1 - pb);
+      }
+      if (peak < 0.3 || heavy + light <= 0) continue;
+      const share = heavy / (heavy + light);
+      if (want ? share >= 0.3 : share <= 0.7) continue;
+      const w = ref.spans.findIndex(([x, y]) => x <= s0 && s0 < y);
+      if (w < 0) continue;
+      const name = letter === 'ر' ? 'الراء' : /لله/.test(ref.words[w].replace(/[^\u0621-\u064A]/g, '')) && ref.phonemes[s0 + 1] === 'ل' ? 'لام لفظ الجلالة' : 'اللام';
+      out[w].push({ rule: 'tafkheem_or_taqeeq', severity: 'khafi', expected: want ? 'mofakham' : 'moraqaq', heard: want ? 'moraqaq' : 'mofakham', pos: s0,
+        msg: name + ': ' + (want ? 'ترقيق بدل تفخيم' : 'تفخيم بدل ترقيق') });
+    }
+    return out;
+  }
+  api.tafkhimNotes = tafkhimNotes;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TajweedEngine = api;
 })(typeof self !== 'undefined' ? self : this);
@@ -542,7 +579,9 @@
   // onnxruntime cannot run; model/ holds the same model with those layers
   // turned into ordinary Conv (tools/convert_model.py, built by the
   // convert-model workflow), served from this site.
-  const MODEL_URLS = ['model/tajweed-v2-int8-web.onnx'];
+  // the same model with the tafkhim / tarqiq head added as a second output
+  // (tools/sifat_head.py, built by the sifat-head workflow)
+  const MODEL_URLS = ['model/tajweed-v2-sifat.onnx'];
   const PHONEMES = ['ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ا', 'ۦ', 'ۥ', 'َ', 'ُ', 'ِ', '۪', 'ـ', 'ٲ', 'ڇ', 'ں', '۾', 'ۜ', 'ؙ'];
   const LEAD = Math.round(16000 * 0.4);
   const SURAHS = [[1, 'الفاتحة'], [112, 'الإخلاص']];
@@ -643,18 +682,19 @@
     const lp = outMap.logprobs || outMap[Object.keys(outMap)[0]];
     const T = lp.dims[1], V = lp.dims[2], d = lp.data;
     const step = x.length / 16000 / T;
-    let out = '', probs = [], times = [], prev = 0, last = -1;
+    let out = '', probs = [], times = [], fr = [], prev = 0, last = -1;
     for (let t = 0; t < T; t++) {
       let bi = 0, bv = -Infinity;
       for (let v = 0; v < V; v++) { const z = d[t * V + v]; if (z > bv) { bv = z; bi = v; } }
       if (bi !== 0) last = t;
       if (bi !== prev && bi !== 0) {
-        out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000);
+        out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000); fr.push(t);
       }
       prev = bi;
     }
     times.push(last >= 0 ? (last + 1) * step - LEAD / 16000 : 0);
-    return { heard: out, probs, times };
+    const tf = outMap.tafkheem && outMap.tafkheem.dims[1] === T ? outMap.tafkheem.data : null;
+    return { heard: out, probs, times, frames: fr, tf };
   }
 
   // ---- the microphone ----
@@ -818,6 +858,8 @@
       // because the model was unsure (shown greyed, not counted)
       const all = TajweedEngine.listen(ref, h.heard, { heardProbs: null, heardTimes: h.times, tempo, strict: true });
       const bd = TajweedEngine.boundaries(ref.phonemes, h.heard);
+      const tk = TajweedEngine.tafkhimNotes(ref, h.heard, h.frames, h.tf);
+      res.forEach((w, k) => { if (tk[k] && tk[k].length) w.notes = w.notes.concat(tk[k]); });
       results[key] = res.map((w, k) => {
         const sp = ref.spans[k] || [0, 0];
         const doubt = (all[k] ? all[k].notes : []).filter((n) => !w.notes.some((m) => m.msg === n.msg));
