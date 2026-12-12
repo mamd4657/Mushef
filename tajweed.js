@@ -278,6 +278,7 @@
     qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${k.letter}`,
     letter: (k) => `نطقتَ ${k.heard} بدل ${k.want}`,
     vowel: (k) => `الحركة: ${k.heard} بدل ${k.want}`,
+    qalqala_missing: (k) => `لم تُقلقل «${k.letter}» عند الوقف، فخرجت كأنها «${k.heard}»`,
     stop_vowel: () => 'وقفتَ على هذه الكلمة بحركة، والصواب الوقف بالسكون',
     vowel_added: (k) => `حرّكتَ الساكن: قرأتَ «${k.letter}» ب${k.heard}، والصواب أنها ساكنة`,
     dropped: (k) => `سقط حرف: ${k.want}`,
@@ -295,6 +296,7 @@
     // it the result is exactly the reference rule engine's.
     const strict = !!opts.strict;
     const QALQ = new Set(['ق', 'ط', 'ب', 'ج', 'د']);
+    const HAMS_OF = { 'د': 'ت', 'ق': 'ك', 'ط': 'ت', 'ب': 'پ', 'ج': 'ش' };
     heard = heard.replace(/ /g, '');
     const b = boundaries(ref.phonemes, heard);
     const notes = ref.words.map(() => []);
@@ -407,6 +409,10 @@
       if (tag === 'replace' && eCore.length === 1 && gCore.length === 1 && HARAKAT.has(eCore) && HARAKAT.has(gCore)) {
         notes[w].push({ rule: 'vowel', severity: 'jali', expected: exp, heard: got, pos: i1,
           msg: MSG.vowel({ want: VOWEL_NAME[eCore], heard: VOWEL_NAME[gCore] }) });
+      } else if (strict && tag === 'replace' && QALQ.has(exp) && ref.phonemes[i2] === 'ڇ' && HAMS_OF[exp] && got === HAMS_OF[exp]) {
+        // a qalqalah letter stopped on without its echo sounds like its whispered twin (د → ت)
+        notes[w].push({ rule: 'qalqala_missing', severity: 'jali', expected: exp, heard: got, pos: i1,
+          msg: MSG.qalqala_missing({ letter: exp, heard: got }) });
       } else if (tag === 'replace') {
         add(w, 'letter', 'jali', exp, got, 'letter', { want: exp, heard: got });
       } else if (tag === 'delete') {
@@ -460,6 +466,7 @@
   // Tried on al-Husary's Fatiha and Ikhlas: every ر and ل agreed.
   function tafkhimNotes(ref, heard, frames, tf) {
     const out = ref.words.map(() => []);
+    out.info = ref.words.map(() => []);   // the heavy share of every judged ر / ل, for the trial's display
     if (!tf || !ref.sf || !frames || frames.length !== heard.length) return out;
     const T = tf.length / 4, bd = boundaries(ref.phonemes, heard);
     for (const [s0, e0, want] of ref.sf) {
@@ -475,10 +482,13 @@
       }
       if (peak < 0.3 || heavy + light <= 0) continue;
       const share = heavy / (heavy + light);
-      if (want ? share >= 0.3 : share <= 0.7) continue;
       const w = ref.spans.findIndex(([x, y]) => x <= s0 && s0 < y);
       if (w < 0) continue;
       const name = letter === 'ر' ? 'الراء' : /لله/.test(ref.words[w].replace(/[^\u0621-\u064A]/g, '')) && ref.phonemes[s0 + 1] === 'ل' ? 'لام لفظ الجلالة' : 'اللام';
+      out.info[w].push({ name, share, want });
+      // ر: al-Husary's heavy ر all came out at 1.00, so half is a safe line;
+      // ل: his heavy ل of «الله» came out at 0.69 and 0.77, so 0.3
+      if (want ? share >= (letter === 'ر' ? 0.5 : 0.3) : share <= 0.7) continue;
       out[w].push({ rule: 'tafkheem_or_taqeeq', severity: 'khafi', expected: want ? 'mofakham' : 'moraqaq', heard: want ? 'moraqaq' : 'mofakham', pos: s0,
         msg: name + ': ' + (want ? 'ترقيق بدل تفخيم' : 'تفخيم بدل ترقيق') });
     }
@@ -819,6 +829,9 @@
     const mine = (results[key] || []).filter((w) => w.index === i);
     const heard = mine.map((w) => readable(w.heard)).filter(Boolean).join(' | ');
     if (results[key]) note.appendChild(el('div', 'tjNoteHeard', 'سمعتُ: ' + (heard || '—')));
+    // for the trial: how heavy the model heard each ر / ل of the word
+    [].concat(...mine.map((w) => w.tk || [])).forEach((t) => note.appendChild(el('div', 'tjNoteHeard',
+      'تفخيم ' + t.name + ' كما سمعتُه: ' + A(Math.round(t.share * 100)) + '٪ (الصواب: ' + (t.want ? 'تفخيم' : 'ترقيق') + ')')));
     const doubt = shownNotes([].concat(...mine.map((w) => w.doubt || [])));
     doubt.forEach((n) => note.appendChild(el('div', 'tjNoteLine doubt', '• ' + n.msg + ' (غير متأكد)')));
     // the word in al-Husary's voice (the app's قراءة الكلمات)
@@ -863,7 +876,7 @@
       results[key] = res.map((w, k) => {
         const sp = ref.spans[k] || [0, 0];
         const doubt = (all[k] ? all[k].notes : []).filter((n) => !w.notes.some((m) => m.msg === n.msg));
-        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) };
+        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]), tk: (tk.info && tk.info[k]) || [] };
       });
       busy = false; say('');
       render();
