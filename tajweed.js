@@ -152,7 +152,7 @@
   }
   // the passage as actually delivered: where the reciter stopped and restarted
   // times (optional, one per heard symbol plus the end, in seconds) lets a
-  // stop that saves only two edits still count, when the reader really
+  // stop that saves only one or two edits still count, when the reader really
   // paused there: «بِسمْ | ءَللَاه…» differs from the joined reading by just
   // a vowel and a hamza, under the usual margin of three. Without times the
   // result is exactly the reference rule engine's.
@@ -193,7 +193,7 @@
         let pc = null, px = null;
         cands.forEach((x, n) => {
           const c = costQ(x);
-          if (c > bestQ - 2 || (pc !== null && !(c < pc || (c === pc && lexLess(x, px))))) return;
+          if (c > bestQ - 1 || (pc !== null && !(c < pc || (c === pc && lexLess(x, px))))) return;
           const pre = x.slice(0, at[n]).map(([a, b]) => ref(a, b).phonemes).join('');
           const full = pre + x.slice(at[n]).map(([a, b]) => ref(a, b).phonemes).join('');
           const h = boundaries(full, heard)[pre.length];
@@ -276,6 +276,8 @@
     qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${k.letter}`,
     letter: (k) => `نطقتَ ${k.heard} بدل ${k.want}`,
     vowel: (k) => `الحركة: ${k.heard} بدل ${k.want}`,
+    stop_vowel: () => 'وقفتَ على هذه الكلمة بحركة، والصواب الوقف بالسكون',
+    vowel_added: (k) => `حرّكتَ الساكن: قرأتَ «${k.letter}» ب${k.heard}، والصواب أنها ساكنة`,
     dropped: (k) => `سقط حرف: ${k.want}`,
     added: (k) => `زيادة: ${k.heard}`,
     word_missing: () => 'لم تُقرأ هذه الكلمة',
@@ -285,6 +287,12 @@
     const heardProbs = opts.heardProbs || null, minProb = opts.minProb != null ? opts.minProb : 0.7;
     const minProbJali = opts.minProbJali != null ? opts.minProbJali : null;
     const heardTimes = opts.heardTimes || null, tempo = opts.tempo || null;
+    // strict (the app's choice): the recording starts with silence, so the
+    // first sounds are judged too (only the very first letter is spared, for a
+    // clipped start), and a vowel put on a sakin letter is reported. Without
+    // it the result is exactly the reference rule engine's.
+    const strict = !!opts.strict;
+    const QALQ = new Set(['ق', 'ط', 'ب', 'ج', 'د']);
     heard = heard.replace(/ /g, '');
     const b = boundaries(ref.phonemes, heard);
     const notes = ref.words.map(() => []);
@@ -372,10 +380,28 @@
       let w = ref.words.length - 1;
       for (let k = 0; k < ref.spans.length; k++) { const [a, z] = ref.spans[k]; if (a <= i1 && i1 < z) { w = k; break; } }
       pos = i1; span = [j1, j2];
-      if (i1 < ONSET) continue;
+      if (strict ? (i1 < 1 && (tag === 'delete' || (tag === 'replace' && !HARAKAT.has(exp)))) : i1 < ONSET) continue;
       const eCore = stripLen(exp), gCore = stripLen(got);
       if (eCore === gCore) continue;
       if (unsure(j1, j2, jaliThr)) continue;
+      if (strict && tag === 'insert' && got.length === 1 && HARAKAT.has(got) && i1 > 0 &&
+          (ref.ends || []).some((e) => ref.spans[e] && ref.spans[e][1] === i1) && !LONG.has(ref.phonemes[i1 - 1])) {
+        const we = ref.spans.findIndex((sp) => sp[1] === i1);
+        notes[we >= 0 ? we : w].push({ rule: 'stop_vowel', severity: 'jali', expected: '', heard: got, pos: i1, msg: MSG.stop_vowel() });
+        continue;
+      }
+      if (strict && tag === 'insert' && got.length === 1 && HARAKAT.has(got) && i1 > 0 && i1 < ref.phonemes.length) {
+        const before = ref.phonemes[i1 - 1], after = ref.phonemes[i1];
+        const cons = (c) => c && !HARAKAT.has(c) && !LONG.has(c) && !okSet.has(c) && c !== 'ء' ? true : /[بتثجحخدذرزسشصضطظعغفقكلهوي]/.test(c || '');
+        // a vowel between two letters where the text has the first one sakin;
+        // a qalqalah letter's echo and the letter before a stop are left alone
+        if (cons(before) && !HARAKAT.has(after) && !LONG.has(after) && after !== 'ڇ' && !QALQ.has(before) &&
+            !(ref.ends || []).some((e) => ref.spans[e] && ref.spans[e][1] === i1)) {
+          notes[w].push({ rule: 'vowel_added', severity: 'jali', expected: '', heard: got, pos: i1,
+            msg: MSG.vowel_added({ letter: before, heard: VOWEL_NAME[got] }) });
+          continue;
+        }
+      }
       if (tag === 'replace' && eCore.length === 1 && gCore.length === 1 && HARAKAT.has(eCore) && HARAKAT.has(gCore)) {
         notes[w].push({ rule: 'vowel', severity: 'jali', expected: exp, heard: got, pos: i1,
           msg: MSG.vowel({ want: VOWEL_NAME[eCore], heard: VOWEL_NAME[gCore] }) });
@@ -737,6 +763,10 @@
     } else { sum.textContent = ''; sum.className = 'tjSummary'; }
     box.querySelector('.tjNote').innerHTML = '';
   }
+  // the model's symbols in plain letters, for showing what was heard
+  function readable(t) {
+    return (t || '').replace(/ۥ/g, 'و').replace(/ۦ/g, 'ي').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/[ڇـؙ۪ۜ]/g, '');
+  }
   function showWord(i) {
     const ay = data[surah][ayahIdx];
     const key = surah + ':' + ay.a;
@@ -746,6 +776,11 @@
     const head = el('div', 'tjNoteWord'); head.textContent = ay.w[i]; note.appendChild(head);
     if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
     else if (results[key]) note.appendChild(el('div', 'tjNoteLine ok', 'قُرئت صحيحة'));
+    const mine = (results[key] || []).filter((w) => w.index === i);
+    const heard = mine.map((w) => readable(w.heard)).filter(Boolean).join(' | ');
+    if (results[key]) note.appendChild(el('div', 'tjNoteHeard', 'سمعتُ: ' + (heard || '—')));
+    const doubt = shownNotes([].concat(...mine.map((w) => w.doubt || [])));
+    doubt.forEach((n) => note.appendChild(el('div', 'tjNoteLine doubt', '• ' + n.msg + ' (غير متأكد)')));
     // the word in al-Husary's voice (the app's قراءة الكلمات)
     try {
       if (typeof wbwPlayGroup === 'function') {
@@ -778,8 +813,16 @@
       const h = await hear(audio);
       if (!h.heard || h.heard.length < 3) { busy = false; say('لم يُسمع كلام واضح. اقترب من الميكروفون وأعد المحاولة.', true); render(); return; }
       const ref = TajweedEngine.recited(ay, h.heard, 4, 3, h.times);
-      const res = TajweedEngine.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, tempo });
-      results[key] = res.map((w) => ({ index: w.index, notes: w.notes }));
+      const res = TajweedEngine.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, tempo, strict: true });
+      // for the trial: what was heard in each word, and remarks left out only
+      // because the model was unsure (shown greyed, not counted)
+      const all = TajweedEngine.listen(ref, h.heard, { heardProbs: null, heardTimes: h.times, tempo, strict: true });
+      const bd = TajweedEngine.boundaries(ref.phonemes, h.heard);
+      results[key] = res.map((w, k) => {
+        const sp = ref.spans[k] || [0, 0];
+        const doubt = (all[k] ? all[k].notes : []).filter((n) => !w.notes.some((m) => m.msg === n.msg));
+        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) };
+      });
       busy = false; say('');
       render();
       const per = wordNotes(key);
