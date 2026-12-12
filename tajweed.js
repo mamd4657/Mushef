@@ -167,11 +167,17 @@
     let phr = [[0, nW]];
     let best = cost(phr);
     if (times) {
-      // the reader may have read only the start of the ayah and stopped:
-      // then only what was read is judged (the rest is left unjudged)
-      let kb = 0, cb = best;
-      for (let k = 1; k < nW; k++) { const c = cost([[0, k]]); if (c < cb) { cb = c; kb = k; } }
-      if (kb && cb <= best - margin) { phr = [[0, kb]]; best = cb; }
+      // the reader may have read only a part of the ayah (its start, its
+      // middle or its end): then only what was read is judged
+      let ab = null, cb = best;
+      for (let a = 0; a < nW; a++) {
+        for (let k = a + 1; k <= nW; k++) {
+          if (a === 0 && k === nW) continue;
+          const c = cost([[a, k]]);
+          if (c < cb) { cb = c; ab = [a, k]; }
+        }
+      }
+      if (ab && cb <= best - margin) { phr = [ab]; best = cb; }
     }
     for (;;) {
       const cands = [];
@@ -574,6 +580,62 @@
   const api = { logMel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WhisperMel = api;
 })(typeof self !== 'undefined' ? self : this);
+// ---- vowel resonance (trial): the second formant F2 of a sound, from LPC ----
+// Tafkhim draws the tongue back, which lowers F2 of the vowel after the
+// letter; so a ر's vowel is compared with the reader's own plain vowels.
+const Formant = (() => {
+  const SR = 16000, N = 400, ORDER = 14;
+  function lpc(seg) {
+    const x = new Float64Array(N);
+    for (let i = 0; i < N; i++) x[i] = (seg[i] - (i ? 0.97 * seg[i - 1] : 0)) * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (N - 1)));
+    const r = new Float64Array(ORDER + 1);
+    for (let k = 0; k <= ORDER; k++) { let s = 0; for (let i = k; i < N; i++) s += x[i] * x[i - k]; r[k] = s; }
+    if (r[0] <= 1e-9) return null;
+    r[0] *= 1.0001;
+    const a = new Float64Array(ORDER + 1); a[0] = 1; let e = r[0];
+    for (let i = 1; i <= ORDER; i++) {
+      let acc = r[i]; for (let j = 1; j < i; j++) acc += a[j] * r[i - j];
+      const k = -acc / e; const prev = a.slice();
+      for (let j = 1; j < i; j++) a[j] = prev[j] + k * prev[i - j];
+      a[i] = k; e *= 1 - k * k; if (e <= 0) return null;
+    }
+    return a;
+  }
+  // peaks of the LPC envelope between 200 and 3500 Hz
+  function peaks(a) {
+    const out = [], step = 10, env = [];
+    for (let f = 0; f <= 3600; f += step) {
+      const w = 2 * Math.PI * f / SR; let re = 0, im = 0;
+      for (let k = 0; k <= ORDER; k++) { re += a[k] * Math.cos(w * k); im -= a[k] * Math.sin(w * k); }
+      env.push(1 / (re * re + im * im));
+    }
+    for (let i = 1; i < env.length - 1; i++) {
+      const f = i * step;
+      if (f >= 200 && f <= 3500 && env[i] > env[i - 1] && env[i] >= env[i + 1]) out.push(f);
+    }
+    return out;
+  }
+  // F1 and F2 around time t (seconds into the samples), median of a few frames
+  function at(samples, t) {
+    const f1s = [], f2s = [];
+    for (let d = -0.02; d <= 0.0201; d += 0.01) {
+      const s0 = Math.round((t + d) * SR) - N / 2;
+      if (s0 < 0 || s0 + N > samples.length) continue;
+      const a = lpc(samples.subarray(s0, s0 + N));
+      if (!a) continue;
+      const p = peaks(a);
+      const f1 = p.find((f) => f >= 250 && f <= 1000);
+      if (f1 === undefined) continue;
+      const f2 = p.find((f) => f >= f1 + 250 && f <= 3000);
+      if (f2 === undefined) continue;
+      f1s.push(f1); f2s.push(f2);
+    }
+    const med = (v) => { if (!v.length) return null; const s = v.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
+    return f2s.length ? { f1: med(f1s), f2: med(f2s) } : null;
+  }
+  return { at };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = Formant;
 // ---- مصحّح التلاوة (تجريبي): the recitation trainer ----
 // The reader picks a surah (الفاتحة or الإخلاص in this trial), a level
 // (التأسيسي: clear mistakes only - a wrong letter or vowel, a dropped or
@@ -711,7 +773,43 @@
     }
     times.push(last >= 0 ? (last + 1) * step - LEAD / 16000 : 0);
     const tf = outMap.tafkheem && outMap.tafkheem.dims[1] === T ? outMap.tafkheem.data : null;
-    return { heard: out, probs, times, frames: fr, tf };
+    return { heard: out, probs, times, frames: fr, tf, x, step };
+  }
+
+  // ---- trial: the resonance (F2) of each ر's vowel against the reader's plain vowels ----
+  const PLAIN = new Set(['ب', 'ت', 'ث', 'د', 'ذ', 'ز', 'س', 'ش', 'ف', 'ك', 'م', 'ن', 'ه', 'و', 'ي', 'ج', 'ء']);
+  const VOWELS = new Set(['َ', 'ُ', 'ِ']);
+  function raResonance(ref, h, bd) {
+    const out = ref.words.map(() => []);
+    if (!h.x || !h.step || !ref.sf) return out;
+    const tOf = (i) => (h.frames[i] + 0.5) * h.step;
+    const base = {};
+    const baseOf = (v) => {
+      if (v in base) return base[v];
+      const f2 = [];
+      for (let i = 1; i < h.heard.length; i++) {
+        if (h.heard[i] !== v || !PLAIN.has(h.heard[i - 1])) continue;
+        const m = Formant.at(h.x, tOf(i));
+        if (m) f2.push(m.f2);
+      }
+      f2.sort((a, b) => a - b);
+      return (base[v] = f2.length ? { f2: f2[f2.length >> 1], n: f2.length } : null);
+    };
+    for (const [s0, e0, want] of ref.sf) {
+      if (ref.phonemes[s0] !== 'ر') continue;
+      const hs = bd[s0], he = bd[e0];
+      if (he <= hs) continue;
+      let vi = -1, ri = -1;
+      for (let i = hs; i < he; i++) { if (VOWELS.has(h.heard[i])) vi = i; if (h.heard[i] === 'ر') ri = i; }
+      const idx = vi >= 0 ? vi : ri;
+      if (idx < 0) continue;
+      const m = Formant.at(h.x, tOf(idx));
+      if (!m) continue;
+      const v = vi >= 0 ? h.heard[vi] : 'َ';
+      const w = ref.spans.findIndex(([x, y]) => x <= s0 && s0 < y);
+      if (w >= 0) out[w].push({ f2: m.f2, vowel: vi >= 0 ? v : '', base: baseOf(v), want });
+    }
+    return out;
   }
 
   // ---- the microphone ----
@@ -805,7 +903,7 @@
       s.textContent = w;
       s.dataset.i = i;
       const ns = shownNotes(per[i] || []);
-      if (results[key]) s.classList.add(!read.has(i) ? 'skip' : ns.length ? 'bad' : 'good');
+      if (results[key] && read.has(i)) s.classList.add(ns.length ? 'bad' : 'good');
       text.appendChild(s);
       text.appendChild(document.createTextNode(' '));
     });
@@ -833,7 +931,7 @@
     note.innerHTML = '';
     const head = el('div', 'tjNoteWord'); head.textContent = ay.w[i]; note.appendChild(head);
     const read = (results[key] || []).some((w) => w.index === i);
-    if (results[key] && !read) note.appendChild(el('div', 'tjNoteLine doubt', 'لم تصل إليها في قراءتك، فلم تُفحص'));
+    if (results[key] && !read) { /* outside the part read: not judged */ }
     else if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
     else if (results[key]) note.appendChild(el('div', 'tjNoteLine ok', 'قُرئت صحيحة'));
     const mine = (results[key] || []).filter((w) => w.index === i);
@@ -842,6 +940,10 @@
     // for the trial: how heavy the model heard each ر / ل of the word
     [].concat(...mine.map((w) => w.tk || [])).forEach((t) => note.appendChild(el('div', 'tjNoteHeard',
       'تفخيم ' + t.name + ' كما سمعتُه: ' + A(Math.round(t.share * 100)) + '٪ (الصواب: ' + (t.want ? 'تفخيم' : 'ترقيق') + ')')));
+    const VN = { 'َ': 'الفتحة', 'ُ': 'الضمة', 'ِ': 'الكسرة' };
+    [].concat(...mine.map((w) => w.fm || [])).forEach((m) => note.appendChild(el('div', 'tjNoteHeard',
+      'رنين ' + (m.vowel ? VN[m.vowel] + ' بعد الراء' : 'الراء الساكنة') + ': ' + A(Math.round(m.f2)) + ' هرتز' +
+      (m.base ? '، و' + VN[m.vowel || 'َ'] + ' بعد حرف مرقّق في قراءتك: ' + A(Math.round(m.base.f2)) + ' هرتز (النسبة ' + A(Math.round(m.f2 / m.base.f2 * 100)) + '٪)' : ''))));
     const doubt = shownNotes([].concat(...mine.map((w) => w.doubt || [])));
     doubt.forEach((n) => note.appendChild(el('div', 'tjNoteLine doubt', '• ' + n.msg + ' (غير متأكد)')));
     // the word in al-Husary's voice (the app's قراءة الكلمات)
@@ -883,10 +985,12 @@
       const bd = TajweedEngine.boundaries(ref.phonemes, h.heard);
       const tk = TajweedEngine.tafkhimNotes(ref, h.heard, h.frames, h.tf);
       res.forEach((w, k) => { if (tk[k] && tk[k].length) w.notes = w.notes.concat(tk[k]); });
+      let fm = [];
+      try { fm = raResonance(ref, h, bd); } catch (e) { fm = []; }
       results[key] = res.map((w, k) => {
         const sp = ref.spans[k] || [0, 0];
         const doubt = (all[k] ? all[k].notes : []).filter((n) => !w.notes.some((m) => m.msg === n.msg));
-        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]), tk: (tk.info && tk.info[k]) || [] };
+        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]), tk: (tk.info && tk.info[k]) || [], fm: fm[k] || [] };
       });
       busy = false; say('');
       render();
