@@ -30431,7 +30431,10 @@ function handleLongPressOnAyah(target, x, y) {
 // blank space, the surah bars and the meanings of green words keep their
 // usual behaviour only while the mode is off - except the ayah number,
 // which still opens the ayah window.
-let wbwOn = store.get('wbw') === 'on';
+// (reading a word by a tap is gone: a word is read by a slanting stroke,
+// see diagKindOf; this stays false)
+let wbwOn = false;
+store.set('wbw', 'off');
 let wbwWindowMs = parseInt(store.get('wbw-window') || '1000', 10) || 1000;
 const WBW_WINDOWS = [[600, '٠٫٦'], [1000, '١'], [1500, '١٫٥'], [2000, '٢']];
 // Reciters with word timings: everyayah folder -> books/wbw-<id>/NNN.json.
@@ -37479,15 +37482,6 @@ function renderFontTab() {
   card.appendChild(stNote);
 
   card = fontTabHeading('٥. قراءة الكلمات (كلمة كلمة)');
-  [[true, 'مفعّلة', 'انقر الكلمة لتُقرأ'], [false, 'متوقفة', 'النقر المعتاد']].forEach(([on, label, desc]) => {
-    const row = document.createElement('button');
-    row.className = 'font-opt' + (wbwOn === on ? ' active' : '');
-    row.innerHTML = '<span class="fo-check">✓</span>' +
-      '<span class="fo-sample" style="font-size:16px;font-family:sans-serif;font-weight:700;">' + label + '</span>' +
-      '<span class="fo-label" style="text-align:center;line-height:1.35;font-size:16.5px;">' + desc + '</span>';
-    row.addEventListener('click', () => { setWbwOn(on, false); renderFontTab(); });
-    card.appendChild(row);
-  });
   const wwHead = document.createElement('div');
   wwHead.style.cssText = 'font-family:sans-serif;font-size:17.5px;font-weight:800;padding:10px 10px 4px;';
   wwHead.textContent = 'مهلة جمع الكلمات (بالثواني):';
@@ -37506,7 +37500,7 @@ function renderFontTab() {
   const wwNote = document.createElement('div');
   wwNote.className = 'strong-note';
   wwNote.style.cssText = 'font-family:sans-serif;font-size:17px;font-weight:700;padding:8px 10px 10px;line-height:1.65;';
-  wwNote.textContent = 'في كل الأحوال: ارسم بإصبعك خطاً مائلاً نحو الأسفل على أي كلمة فتُقرأ بصوت الشيخ الحصري وتتلوّن، كلمة واحدة في كل سحبة. وإن فعّلتها هنا صار النقر الخفيف على الكلمة يقرؤها أيضاً. الكلمات التي تنقرها متتابعةً قبل انقضاء المهلة تُقرأ معًا (والمتجاورة منها قراءةً متصلة)، وما تنقره بعد انقضائها يُقرأ وحده. رقم الآية يفتح نافذتها كالمعتاد.';
+  wwNote.textContent = 'ارسم بإصبعك خطاً مائلاً نحو الأسفل على أي كلمة فتُقرأ بصوت الشيخ الحصري وتتلوّن، كلمة واحدة في كل سحبة. الكلمات التي تسحب عليها متتابعةً قبل انقضاء المهلة تُقرأ معًا (والمتجاورة منها قراءةً متصلة)، وما تسحب عليه بعد انقضائها يُقرأ وحده.';
   card.appendChild(wwNote);
   // reciter + offline
   const wRid = wbwPreferred();
