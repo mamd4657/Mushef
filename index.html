@@ -487,7 +487,7 @@ body.dark-mode .strong-note{color:#D8CBAE;}
 .bookmark-section-title{color:#7B2E2E;border-bottom:2px solid #7B2E2E;}
 body.dark-mode .bookmark-section-title{color:#E8B84B;border-bottom-color:#E8B84B;}
 main{max-width:760px;margin:0 auto;padding:0 8px;}
-#vScrollWrap{position:fixed;left:0;right:0;max-width:760px;margin:0 auto;box-sizing:border-box;padding:0;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y pinch-zoom;overflow-anchor:none;}
+#vScrollWrap{position:fixed;left:0;right:0;max-width:760px;margin:0 auto;box-sizing:border-box;padding:0;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pinch-zoom;overflow-anchor:none;}
 #vScrollWrap *{overflow-anchor:none;}
 #freeScrollWrap,#freeScrollWrap *{overflow-anchor:none;}
 .vSlot{box-sizing:border-box;padding:0 7px 6px;}
@@ -507,6 +507,9 @@ body.landscape-lock .vSlot{padding:0 26px 14px;}
 .page-frame{background:var(--pageBg,#FBF5E4);border:2px solid #0E4433;border-radius:14px;box-shadow:inset 0 0 0 4px var(--pageRing,#F6EFDC), 0 10px 30px rgba(14,68,51,.15);padding:4px;min-height:480px;position:relative;}
 .pageSideLine{position:absolute;top:-2px;bottom:-2px;width:6px;background:#0E4433;border-radius:0;right:-3px;}
 .pageSideLine.side-left{right:auto;left:-3px;}
+.pageSideLine::after{content:'';position:absolute;top:2px;bottom:2px;left:-2px;width:2px;background:#C62828;pointer-events:none;}
+.pageSideLine.side-left::after{left:auto;right:-2px;}
+body.dark-mode .pageSideLine::after{background:#D9534F;}
 /* A translucent gold band inside the dark side line, 5mm full then fading
    out over the next 5mm, so a page's side reads at a glance. Painted behind
    the page's text (negative z-index inside the frame's own stacking
@@ -29378,9 +29381,11 @@ function updateFreeCurrentPage() {
 }
 
 let freePendingAutoResume = false;
+let freeResumeDelay = 150;
 let freeScrollSettleTimer = null;
 
-function scheduleFreeAutoScrollResume() {
+function scheduleFreeAutoScrollResume(delay) {
+  freeResumeDelay = delay || 150;
   freePendingAutoResume = true;
   noteFreeScrollActivity();
 }
@@ -29392,7 +29397,7 @@ function noteFreeScrollActivity() {
     freePendingAutoResume = false;
     freeScrollSettleTimer = null;
     if (layoutMode === 'free') startFreeAutoScroll();
-  }, 150);
+  }, freeResumeDelay);
 }
 
 function initFreeScrollTracking() {
@@ -29529,12 +29534,15 @@ let freeTouchCX = 0, freeTouchCY = 0;   // where the finger came down, on the sc
 function initFreeSwipe() {
   const wrap = document.getElementById('freeScrollWrap');
   if (!wrap) return;
+  let dragBase = 0, vel = [];
   wrap.addEventListener('touchstart', (e) => {
     freeTouchOnControl = !!e.target.closest('button, a, select, input');
     if (freeTouchOnControl) return;
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || isNativelyZoomed()) { freeTouchStartX = null; return; }
+    cancelDragMomentum();
+    // a moving auto-scroll keeps moving under a tap; it is paused only once
+    // the finger is seen to drag, stroke or turn the page
     freeWasAutoScrollingBeforeTouch = freeAutoScrolling;
-    if (freeAutoScrolling) pauseFreeAutoScroll(true);
     const p = localPoint(e.touches[0].clientX, e.touches[0].clientY);
     freeTouchStartX = p.x;
     freeTouchStartY = p.y;
@@ -29547,79 +29555,63 @@ function initFreeSwipe() {
   wrap.addEventListener('touchmove', (e) => {
     if (freeTouchOnControl) return;
     if (freeTouchStartX === null || e.touches.length !== 1) return;
+    // nothing moves natively (touch-action: pinch-zoom): every movement is ours
+    if (e.cancelable) e.preventDefault();
     const p = localPoint(e.touches[0].clientX, e.touches[0].clientY);
     const dx = p.x - freeTouchStartX;
     const dy = p.y - freeTouchStartY;
     if (freeSwipeAxis === null) {
-      // a slanting stroke is told apart on the first movement, before the
-      // browser starts scrolling
-      const dk = diagKindOf(dx, dy);
-      if (dk) {
+      const g = gestureKind(dx, dy);
+      if (!g) return;
+      if (freeWasAutoScrollingBeforeTouch && freeAutoScrolling) pauseFreeAutoScroll(true);
+      if (g === 'up' || g === 'down') {
         freeSwipeAxis = 'd';
         const t = e.touches[0];
-        diagBegin(dk, freeTouchCX, freeTouchCY, t.clientX, t.clientY);
-      } else if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
-        freeSwipeAxis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+        diagBegin(g, freeTouchCX, freeTouchCY, t.clientX, t.clientY);
+      } else {
+        freeSwipeAxis = g;
+        dragBase = wrap.scrollTop + dy;
+        vel = [{ t: Date.now(), y: p.y }];
       }
     }
     if (freeSwipeAxis === 'd') {
-      if (e.cancelable) e.preventDefault();
       diagMove(e.touches[0].clientX, e.touches[0].clientY);
-      return;
-    }
-    if (freeSwipeAxis === 'x') {
-      e.preventDefault(); // horizontal page-turn - don't let it also scroll the page vertically
+    } else if (freeSwipeAxis === 'x') {
       if (!swipeState && !freeSwipeBegin()) return;
       swipeMove(dx);
+    } else if (freeSwipeAxis === 'y') {
+      if (segHoldsDrag()) return;   // held at the end of a surah: its own drag (initSegTouch)
+      wrap.scrollTop = dragBase - dy;
+      vel.push({ t: Date.now(), y: p.y });
+      if (vel.length > 6) vel.shift();
     }
   }, { passive: false });
   wrap.addEventListener('touchend', (e) => {
     if (freeTouchOnControl) { freeTouchOnControl = false; return; }
     if (freeTouchStartX === null) { catchUpFreeWindow(); return; }
+    const was = freeWasAutoScrollingBeforeTouch;
     if (freeSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
       diagEnd();
       if (kind === 'up') {
-        // moving before this touch (the touch-down paused it): stop it;
-        // otherwise start it
-        if (freeWasAutoScrollingBeforeTouch) { freeTapPaused = false; pauseFreeAutoScroll(); }
+        // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
+        freeTapPaused = false;
+        if (was) pauseFreeAutoScroll();
         else { hideGharib(); startFreeAutoScroll(); }
-      } else if (freeWasAutoScrollingBeforeTouch) freeTapPaused = true;   // reading words: paused, as a tap would
+      } else if (was) startFreeAutoScroll();   // a word read on the way: carries on
     } else if (freeSwipeAxis === 'x') {
-      // A page turn stops auto-scroll, which stays switched on (only its
-      // own button switches it off).
-      if (freeWasAutoScrollingBeforeTouch) freeTapPaused = true;
       const p = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
       const dx = p.x - freeTouchStartX;
       if (swipeState) swipeEnd(dx);
-    } else if (freeSwipeAxis === 'y' && freeWasAutoScrollingBeforeTouch) {
-      // a genuine manual scroll (not just a tap) while auto-scroll was running -
-      // resume automatically once the manual scroll (including momentum) settles.
-      freeTapPaused = false;
-      scheduleFreeAutoScrollResume();
-    } else if (freeSwipeAxis === 'y' && freeTapPaused) {
-      // switched on but stopped: a quick upward flick starts it again (and
-      // hides a meaning card); a slow drag is just a manual scroll
+      if (was) { freeTapPaused = false; pauseFreeAutoScroll(); }   // a page turn stops it (a new slanting stroke starts it)
+    } else if (freeSwipeAxis === 'y') {
+      if (!segHoldsDrag()) startDragMomentum(wrap, dragVelocity(vel));
+      // scrolling on by hand (finger up) does not stop it; back (finger down) holds it a second
       const pe = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-      if (isResumeFlick(pe.y - freeTouchStartY, freeTouchStartTime)) {
-        hideGharib();
-        scheduleFreeAutoScrollResume();
-      }
+      if (was) scheduleFreeAutoScrollResume(pe.y - freeTouchStartY > 0 ? 1150 : 150);
     } else if (freeSwipeAxis === null) {
-      // a plain tap (no real movement). Mirrors bound mode's split, adapted
-      // to free mode's simpler pause (which fully disengages, unlike bound
-      // mode's lighter pause-without-disable):
-      //  - was scrolling before this touch started: touch-down's
-      //    pauseFreeAutoScroll() already stopped it - remember that a tap
-      //    (not the button, not a manual drag) is what did that, so the
-      //    NEXT tap knows to resume rather than fall through to
-      //    ayah-selection below.
-      //  - was already tap-paused (not scrolling, but the last thing to
-      //    stop it was a tap rather than the button): this tap resumes it.
-      //  - otherwise (never engaged, or the last stop was the explicit
-      //    button): taps are entirely handleTapOnAyah's to interpret.
-      if (freeWasAutoScrollingBeforeTouch) freeTapPaused = true; // touch-down stopped it: switched on, paused
-      handleTextTap(freeTouchStartTarget, freeWasAutoScrollingBeforeTouch);
+      // a plain tap: never starts or stops the auto-scroll (see handleTextTap)
+      handleTextTap(freeTouchStartTarget);
     }
     freeTouchStartX = null;
     freeTouchStartY = null;
@@ -29632,6 +29624,12 @@ function initFreeSwipe() {
     // already fully settled.
     catchUpFreeWindow();
   });
+  wrap.addEventListener('touchcancel', () => {
+    if (diagStroke) diagEnd();
+    if (freeWasAutoScrollingBeforeTouch && !freeAutoScrolling) startFreeAutoScroll();
+    freeTouchStartX = null; freeSwipeAxis = null; freeWasAutoScrollingBeforeTouch = false;
+  });
+  updateFreeWrapTouchAction();
 }
 
 // ---------------- free-mode auto-scroll (separate engine from the bound mode's - drives native scrollTop instead of a CSS transform, and auto-advances to the next page on reaching the bottom) ----------------
@@ -29684,7 +29682,7 @@ function startFreeAutoScroll() {
   freeAutoScrolling = true;
   freeAutoLastTs = null;
   const btn = document.getElementById('freePlayPauseBtn');
-  if (btn) btn.innerHTML = PAUSE_SVG;
+  if (btn) btn.innerHTML = PLAY_ARROW_SVG;
   freeAutoRafId = requestAnimationFrame(freeAutoScrollStep);
 }
 
@@ -30323,25 +30321,21 @@ function getTapSelectedAyah() {
 //  - a green word: its meaning
 //  - any word or the number of an ayah: that ayah's window
 //  - anything else: nothing
-function handleTextTap(target, wasMoving) {
-  // قراءة الكلمات on: a tap on a word recites it (see wbwHandleTap)
-  if (wbwOn && wbwHandleTap(target)) return;
+// A tap on the text. It never starts the auto-scroll (only a stroke
+// slanting up does):
+//  - a green word: its meaning (and a moving auto-scroll stops)
+//  - a black word: its ayah's window (and a moving auto-scroll stops)
+//  - blank space, an ayah's number, a quarter or sajdah mark: nothing
+//    (an open meaning card or ayah window is closed, as before)
+function stopAutoScrollFully() {
+  if (layoutMode === 'free') { freeTapPaused = false; if (freeAutoScrolling) pauseFreeAutoScroll(); }
+  else if (autoPlaying) stopAutoScroll();
+}
+function handleTextTap(target) {
   const w = target && target.closest ? target.closest('.gharib') : null;
   const green = !!w && gharibOn && !w.closest('#swipeOverlay');
-  if (wasMoving) { if (green) showGharib(w); return; }
-  // switched on but stopped: a tap anywhere on the page except a green word
-  // (black words, ayah numbers, blank space, surah bars, the basmala ...)
-  // starts it again, closing a meaning card if one is open; green words still
-  // show their meaning
-  // (the green word whose meaning is already showing counts as "anywhere
-  // else" too)
-  if (scrollEnabled() && (!green || (gharibOpen() && w.dataset.gk === ghPopKey))) {
-    hideGharib();
-    if (layoutMode === 'free') startFreeAutoScroll(); else resumeAutoScroll();
-    return;
-  }
   if (gharibOpen()) {
-    if (green && w.dataset.gk !== ghPopKey) showGharib(w);
+    if (green && w.dataset.gk !== ghPopKey) { stopAutoScrollFully(); showGharib(w); }
     else hideGharib();
     return;
   }
@@ -30351,13 +30345,25 @@ function handleTextTap(target, wasMoving) {
     hideAyahPopup();
     return;
   }
-  if (green) { showGharib(w); return; }
-  // any word of an ayah, or its number, opens that ayah's window (recitation
-  // or not - reciting is started only from the window); blank space, surah
-  // name bars and the basmala of other surahs belong to no ayah: nothing
-  const found = target && target.closest ? findAyahSegAt(target) : null;
+  if (green) { stopAutoScrollFully(); showGharib(w); return; }
+  if (!target || !target.closest) return;
+  if (target.closest('.ayahnum, .ayahnum-badge, .rubgrid8, .sajdah-mark')) return;
+  const found = findAyahSegAt(target);
   if (!found) return;
+  // only on a word itself, not the space between words
+  if (!tapOnWord(target)) return;
+  stopAutoScrollFully();
   if (setAyahTapSelection(found.surah, found.ayah)) showAyahPopup(found.surah, found.ayah);
+}
+function tapOnWord(target) {
+  const pt = wbwTapPt;
+  if (!pt) return true;
+  const hit = wbwWordAt(target, pt.x, pt.y);
+  if (!hit) return false;
+  for (const rc of hit.range.getClientRects()) {
+    if (pt.x >= rc.left - 2 && pt.x <= rc.right + 2 && pt.y >= rc.top && pt.y <= rc.bottom) return true;
+  }
+  return false;
 }
 function handleTapOnAyah(target) {
   const found = findAyahSegAt(target);
@@ -30432,7 +30438,7 @@ function handleLongPressOnAyah(target, x, y) {
 // usual behaviour only while the mode is off - except the ayah number,
 // which still opens the ayah window.
 // (reading a word by a tap is gone: a word is read by a slanting stroke,
-// see diagKindOf; this stays false)
+// see gestureKind; this stays false)
 let wbwOn = false;
 store.set('wbw', 'off');
 let wbwWindowMs = parseInt(store.get('wbw-window') || '1000', 10) || 1000;
@@ -30633,19 +30639,70 @@ function wbwArmGroup() {
   wbwGatherTimer = setTimeout(() => { wbwGatherTimer = 0; if (token === wbwToken) wbwPlayGroup(token); }, wbwWindowMs);
 }
 
-// ---- diagonal strokes (both layouts, with or without قراءة الكلمات) ----
+// ---- the finger's gestures on the text (both layouts) ----
+// The direction of the first 14px of movement decides, by its angle
+// (0 = toward the right, 90 = up):
+//   within 20° of horizontal (0 / 180)  -> turning the page
+//   within 20° of vertical (90 / 270)   -> scrolling by hand
+//   anything between, upward (20°-70°, 110°-160°)    -> 'up': starts / stops the auto-scroll
+//   anything between, downward (200°-250°, 290°-340°) -> 'down': reads a word
+// (a finger rarely moves straight, so the straight bands are wide)
+// Nothing moves natively (touch-action: pinch-zoom), so the browser never
+// starts scrolling before the angle is known.
+const GESTURE_BAND = 20;
+function gestureKind(dx, dy) {
+  if (Math.hypot(dx, dy) < 14) return null;
+  let a = Math.atan2(-dy, dx) * 180 / Math.PI;
+  if (a < 0) a += 360;
+  const off = (t) => Math.abs(a - t);
+  if (off(0) <= GESTURE_BAND || off(180) <= GESTURE_BAND || off(360) <= GESTURE_BAND) return 'x';
+  if (off(90) <= GESTURE_BAND || off(270) <= GESTURE_BAND) return 'y';
+  return a < 180 ? 'up' : 'down';
+}
+// scrolling by hand: the coast after the finger lifts
+let dragMomentumRaf = null;
+function cancelDragMomentum() {
+  if (dragMomentumRaf) cancelAnimationFrame(dragMomentumRaf);
+  dragMomentumRaf = null;
+}
+function dragVelocity(samples) {
+  if (!samples || samples.length < 2) return 0;
+  const a = samples[0], b = samples[samples.length - 1];
+  if (Date.now() - b.t > 80) return 0;   // the finger rested before lifting
+  const dt = b.t - a.t;
+  return dt > 0 ? (b.y - a.y) / dt : 0;   // px/ms
+}
+function startDragMomentum(wrap, v) {
+  cancelDragMomentum();
+  if (Math.abs(v) < 0.05) return;
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(40, now - last); last = now;
+    if (Math.abs(v) < 0.02) { dragMomentumRaf = null; return; }
+    const before = wrap.scrollTop;
+    wrap.scrollTop = before - v * dt;
+    if (Math.abs(wrap.scrollTop - before) < 0.1 && Math.abs(v * dt) >= 1) { dragMomentumRaf = null; return; }   // reached an end
+    v *= Math.pow(0.95, dt / 16);
+    dragMomentumRaf = requestAnimationFrame(step);
+  };
+  dragMomentumRaf = requestAnimationFrame(step);
+}
+// held at the end of a surah / juz: initSegTouch drags the text then
+function segHoldsDrag() {
+  return !!segLock && !reciting && !(layoutMode !== 'free' && landscapeMode);
+}
+function updateFreeWrapTouchAction() {
+  const w = document.getElementById('freeScrollWrap');
+  if (w) w.style.touchAction = isNativelyZoomed() ? 'auto' : 'pinch-zoom';
+}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => updateFreeWrapTouchAction());
+
+// ---- slanting strokes ----
 // A stroke slanting up (toward the top right or top left) starts the
 // auto-scroll, the next one stops it. A stroke slanting down drawn across
 // a word, or across several words one stroke after another, recites them
 // (al-Husary or the chosen reciter, as قراءة الكلمات does): every word the
 // finger passes over counts, wherever the stroke starts or ends.
-function diagKindOf(dx, dy) {
-  const ax = Math.abs(dx), ay = Math.abs(dy);
-  if (ax < 5 || ay < 5) return null;
-  const r = ax / ay;
-  if (r < 0.6 || r > 1.7) return null;
-  return dy < 0 ? 'up' : 'down';
-}
 // One stroke reads one word: the word the finger's path runs over the
 // longest (only points really inside a word count, not near it).
 let diagStroke = null;
@@ -33278,9 +33335,11 @@ function updateBoundCurrentPage() {
 }
 
 let boundPendingAutoResume = false;
+let boundResumeDelay = 150;
 let boundScrollSettleTimer = null;
 
-function scheduleBoundAutoScrollResume() {
+function scheduleBoundAutoScrollResume(delay) {
+  boundResumeDelay = delay || 150;
   boundPendingAutoResume = true;
   noteBoundScrollActivity();
 }
@@ -33292,7 +33351,7 @@ function noteBoundScrollActivity() {
     boundPendingAutoResume = false;
     boundScrollSettleTimer = null;
     if (layoutMode === 'bound') resumeAutoScroll();
-  }, 150);
+  }, boundResumeDelay);
 }
 
 // One listener for every source of movement (manual drag, native momentum,
@@ -33631,6 +33690,7 @@ function initSegTouch(wrap) {
   wrap.addEventListener('touchmove', (e) => {
     if (!segTouch || !segLock || reciting || e.touches.length !== 1) return;
     if (layoutMode !== 'free' && landscapeMode) return; // landscape standard mode drags by its own code
+    if ((layoutMode === 'free' ? freeSwipeAxis : boundSwipeAxis) !== 'y') return;   // only a hand scroll (not a stroke or a page turn)
     const target = segTouch.top0 + (segTouch.y0 - segLocalY(e.touches[0]));
     const t = Math.max(segLimits.min, Math.min(segLimits.max, target));
     const over = target - t;
@@ -34296,7 +34356,7 @@ function actArmScrollPaused() {
     ensureScrollLayer();
     freeTapPaused = true;
     const btn = document.getElementById('freePlayPauseBtn');
-    if (btn) btn.innerHTML = PAUSE_SVG;
+    if (btn) btn.innerHTML = PLAY_ARROW_SVG;
   } else {
     startAutoScroll();
     pauseAutoScroll();
@@ -35423,9 +35483,10 @@ function initBoundSwipe() {
     if (e.touches.length !== 1) return;
 
     cancelLandscapeMomentum();
+    // a moving auto-scroll keeps moving under a tap; it is paused only once
+    // the finger is seen to drag, stroke or turn the page
     boundWasAutoScrollingBeforeTouch = autoPlaying;
     boundWasAnimatingBeforeTouch = !!autoRafId;
-    if (autoPlaying) pauseAutoScroll();
     const p = localPoint(e.touches[0].clientX, e.touches[0].clientY);
     boundTouchStartX = p.x;
     boundTouchStartY = p.y;
@@ -35452,37 +35513,37 @@ function initBoundSwipe() {
     if (touchOnControl) return;
     if (isNativelyZoomed()) return;
     if (boundTouchStartX === null || e.touches.length !== 1) return;
+    // nothing moves natively (touch-action: pinch-zoom): every movement is ours
+    if (e.cancelable) e.preventDefault();
     const p = localPoint(e.touches[0].clientX, e.touches[0].clientY);
     const dx = p.x - boundTouchStartX;
     const dy = p.y - boundTouchStartY;
     if (boundSwipeAxis === null) {
-      const dk = diagKindOf(dx, dy);
-      if (dk) {
+      const g = gestureKind(dx, dy);
+      if (!g) return;
+      clearTimeout(longPressTimer);
+      if (autoPlaying && autoRafId) pauseAutoScroll();
+      if (g === 'up' || g === 'down') {
         boundSwipeAxis = 'd';
-        clearTimeout(longPressTimer);
-        diagBegin(dk, touchStartClientX, touchStartClientY, e.touches[0].clientX, e.touches[0].clientY);
-      } else if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
-        boundSwipeAxis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
-        clearTimeout(longPressTimer);
+        diagBegin(g, touchStartClientX, touchStartClientY, e.touches[0].clientX, e.touches[0].clientY);
+      } else {
+        boundSwipeAxis = g;
+        landscapeDragBaseScrollTop = wrap.scrollTop + dy;
+        landscapeVelTracker = [{ t: Date.now(), y: p.y }];
       }
     }
     if (boundSwipeAxis === 'd') {
-      if (e.cancelable) e.preventDefault();
       diagMove(e.touches[0].clientX, e.touches[0].clientY);
-      return;
-    }
-    if (boundSwipeAxis === 'x') {
-      e.preventDefault(); // horizontal page-turn - don't also let it scroll vertically
+    } else if (boundSwipeAxis === 'x') {
       if (!swipeState && !swipeBegin()) return;
       swipeMove(dx);
-    } else if (boundSwipeAxis === 'y' && landscapeMode) {
-      e.preventDefault();
+    } else if (boundSwipeAxis === 'y') {
+      if (segHoldsDrag()) return;   // held at the end of a surah: its own drag (initSegTouch)
       boundSuppressScrollTracking = false;
       wrap.scrollTop = landscapeDragBaseScrollTop - dy;
       landscapeVelTracker.push({ t: Date.now(), y: p.y });
       if (landscapeVelTracker.length > 6) landscapeVelTracker.shift();
     }
-    // in portrait, axis 'y' is left entirely to native scrolling, same as before
   }, { passive: false });
 
   wrap.addEventListener('touchend', (e) => {
@@ -35492,66 +35553,33 @@ function initBoundSwipe() {
     clearTimeout(longPressTimer);
     if (boundTouchStartX === null) { catchUpBoundWindow(); return; }
 
+    const was = boundWasAnimatingBeforeTouch;
     if (boundSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
       diagEnd();
       if (kind === 'up') {
-        if (boundWasAnimatingBeforeTouch) stopAutoScroll();
-        else if (autoPlaying) { hideGharib(); resumeAutoScroll(); }
-        else { hideGharib(); startAutoScroll(); }
-      }
+        // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
+        if (was) stopAutoScroll();
+        else { hideGharib(); if (autoPlaying) stopAutoScroll(); startAutoScroll(); }
+      } else if (was) resumeAutoScroll();   // a word read on the way: carries on
     } else if (boundSwipeAxis === 'x') {
       const p = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
       const dx = p ? p.x - boundTouchStartX : 0;
       if (swipeState) swipeEnd(dx);
-    } else if (boundSwipeAxis === 'y' && landscapeMode) {
-      // hand off to a simple momentum coast, computed from the last few
-      // manually-tracked drag samples, mirroring what native scrolling would
-      // have given us for free in portrait.
-      let velocity = 0;
-      if (landscapeVelTracker.length >= 2) {
-        const first = landscapeVelTracker[0];
-        const last = landscapeVelTracker[landscapeVelTracker.length - 1];
-        const dt = last.t - first.t;
-        if (dt > 0) velocity = (last.y - first.y) / dt; // px/ms
+      if (was) stopAutoScroll();   // a page turn stops it (a new slanting stroke starts it)
+    } else if (boundSwipeAxis === 'y') {
+      // the coast after the finger lifts, from the last few samples
+      if (!segHoldsDrag()) {
+        const v = dragVelocity(landscapeVelTracker);
+        if (Math.abs(v) > 0.05) startLandscapeMomentum(v);
+        else setTimeout(maybeSnapBound, 30);
       }
-      if (Math.abs(velocity) > 0.05) startLandscapeMomentum(velocity);
-      else setTimeout(maybeSnapBound, 30); // no coast: settle right away
+      // scrolling on by hand (finger up) does not stop it; back (finger down) holds it a second
       const pe = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
-      const flick = autoPlaying && !boundWasAnimatingBeforeTouch && pe && isResumeFlick(pe.y - boundTouchStartY, boundTouchStartTime);
-      if (flick) hideGharib();
-      if (boundWasAnimatingBeforeTouch || flick) scheduleBoundAutoScrollResume();
-    } else if (boundSwipeAxis === 'y' && autoPlaying && !boundWasAnimatingBeforeTouch) {
-      // switched on but stopped: a quick upward flick starts it again (and
-      // hides a meaning card); a slow drag is just a manual scroll
-      const pe = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
-      if (pe && isResumeFlick(pe.y - boundTouchStartY, boundTouchStartTime)) {
-        hideGharib();
-        scheduleBoundAutoScrollResume();
-      }
-    } else if (boundSwipeAxis === 'y' && boundWasAnimatingBeforeTouch) {
-      // a genuine manual scroll (not just a tap) while auto-scroll was
-      // running - resume once the manual scroll (including momentum) settles.
-      scheduleBoundAutoScrollResume();
+      if (was) scheduleBoundAutoScrollResume(pe && pe.y - boundTouchStartY > 0 ? 1150 : 150);
     } else if (boundSwipeAxis === null && !longPressFired) {
-      // a plain tap (no real movement). Two entirely separate behaviors,
-      // chosen by whether auto-scroll is currently enabled - never by where
-      // on the screen the tap landed:
-      //  - enabled: tapping pauses or resumes the scrolling ANIMATION
-      //    itself, without ever touching the enabled/disabled flag or the
-      //    play/pause button (that's only what the actual button does).
-      //    touch-down above already paused it via pauseAutoScroll() if it
-      //    was animating, so if that's what just happened there's nothing
-      //    further to do here; if it was already paused before this touch
-      //    started (an earlier tap did that), this tap's job is to resume
-      //    it via resumeAutoScroll(), which itself checks autoPlaying and
-      //    is a no-op otherwise.
-      //  - disabled: taps are entirely handleTapOnAyah's to interpret
-      //    (select/deselect an ayah for recitation, or redirect
-      //    already-playing recitation - see its own comment for the full
-      //    state machine, including why a tap on empty space still needs
-      //    to reach it to clear an existing selection).
-      handleTextTap(touchStartTarget, boundWasAnimatingBeforeTouch);
+      // a plain tap: never starts or stops the auto-scroll (see handleTextTap)
+      handleTextTap(touchStartTarget);
     }
     boundTouchStartX = null;
     boundTouchStartY = null;
@@ -35572,6 +35600,8 @@ function initBoundSwipe() {
     boundTouchStartY = null;
     boundSwipeAxis = null;
     boundWasAutoScrollingBeforeTouch = false;
+    if (diagStroke) diagEnd();
+    if (boundWasAnimatingBeforeTouch && autoPlaying && !autoRafId) resumeAutoScroll();
     catchUpBoundWindow();
   });
 }
@@ -35705,7 +35735,7 @@ function updateVScrollWrapTouchAction() {
     return;
   }
   const zoomedIn = window.visualViewport && window.visualViewport.scale > 1.02;
-  vScrollWrap.style.touchAction = zoomedIn ? 'pan-x pan-y pinch-zoom' : 'pan-y pinch-zoom';
+  vScrollWrap.style.touchAction = zoomedIn ? 'pan-x pan-y pinch-zoom' : 'pinch-zoom';
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', updateVScrollWrapTouchAction);
@@ -36054,7 +36084,7 @@ function startAutoScroll() {
   ensureScrollLayer();
   autoPlaying = true;
   lastFrameTime = 0;
-  playPauseBtn.innerHTML = PAUSE_SVG;
+  playPauseBtn.innerHTML = PLAY_ARROW_SVG;
   autoRafId = requestAnimationFrame(autoScrollStep);
 }
 function resumeAutoScroll() {
@@ -36075,7 +36105,7 @@ function stopAutoScroll() {
 }
 
 // The arrow only shows the state: auto-scroll is started and stopped by a
-// stroke slanting up (see diagKindOf).
+// stroke slanting up (see gestureKind).
 
 document.getElementById('speedDownBtn').addEventListener('click', () => {
   if (reciteSpeedControlsOn()) { adjustReciteSpeed(-RECITE_SPEED_STEP); return; }
@@ -36625,7 +36655,7 @@ function renderGuideTab() {
     ]},
     { title: '٤. صفحة النص القرآني', items: [
       { i: ['t_surahbar'], t: '<b>شريط اسم السورة</b> في أول كل سورة: ترتيبها يميناً، واسمها في الوسط، وعدد آياتها يساراً.' },
-      { i: ['t_ayahnum'], t: '<b>رقم الآية</b>: في آخر كل آية بين قوسين. والنقر عليه أو على أي كلمة من الآية يفتح <b>نافذة الآية</b>.' },
+      { i: ['t_ayahnum'], t: '<b>رقم الآية</b>: في آخر كل آية بين قوسين. والنقر على أي كلمة من الآية (غير الخضراء) يفتح <b>نافذة الآية</b>، أما النقر على الرقم نفسه أو على الفراغ أو على علامة الربع والسجدة فلا يفعل شيئاً.' },
       { i: ['t_popup'], t: '<b>نافذة الآية</b>: تظهر في أسفل الشاشة، وتُغلق بالنقر على النص أو بالرجوع. وفيها ستة أزرار:' },
       '<b>استماع</b>: يُظهر شريط استماع الآية لتبدأ التلاوة منها. <b>نسخ الآية</b>: تُنسخ بصيغة [نص الآية رقمها] اسم السورة. <b>حفظ الآية</b>: تُحفظ في «المحفوظات».',
       '<b>تفسير القرآن</b> (تفسير البرهان للسيد هاشم البحراني)، و<b>اللغة</b> و<b>الإعراب</b> (من تفسير مجمع البيان للشيخ الطبرسي): كل منها يفتح صفحة الشرح على الآية نفسها.',
@@ -36648,7 +36678,7 @@ function renderGuideTab() {
     { title: '٥. الشريط الأخضر السفلي', items: [
       { i: ['fab_free'], t: 'في العرض <b>الحر</b> (يُختار من «التخطيط»)، ومن اليمين إلى اليسار:' },
       { i: ['fab_rotate'], t: '<b>تبديل الاتجاه</b>: النقرة الأولى للعرض الأفقي، والثانية للعودة إلى العمودي. والتنقّل بين الجهتين الأفقيتين بتدوير الجهاز.' },
-      { i: ['fab_scroll', 'fab_scroll_on'], t: '<b>التمرير التلقائي</b>: يشغّله سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة، والسحبة التالية توقفه. والسهم في الوسط يصير علامة إيقاف أثناء الحركة، والرقم تحته سرعة التمرير، و(−) يبطئه و(+) يسرّعه. والنقر على النص يوقف الحركة، والنقر مرة أخرى يعيدها، والسحب بالإصبع يحرّك الصفحة يدوياً.' },
+      { i: ['fab_scroll', 'fab_scroll_on'], t: '<b>التمرير التلقائي</b>: يشغّله سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة، والسحبة المائلة التالية توقفه. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه. والنقر على كلمة لإظهار معناها أو لفتح نافذة الآية يوقفه، وكذلك تقليب الصفحة يميناً أو يساراً، ولا يعود إلا بسحبة مائلة جديدة. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.' },
       { i: ['fab_scroll_recite'], t: 'وما دام شريط الاستماع ظاهراً يصير الزران لسرعة التلاوة، والرقم بالذهبي (الفقرة ٤).' },
       { i: ['fab_mic'], t: '<b>الأوامر الصوتية</b>: انقر الميكروفون وقل الأمر ثم اسكت قليلاً، فيُنفَّذ، مثل: «سورة الملك»، «جزء عشرة»، «استماع سورة يس». والأوامر كلها وأمثلتها في عنوان «أوامر صوتية».' },
       { i: ['fab_stop', 'fab_stop_off'], t: '<b>التوقف عند آخر السورة والجزء</b>: <b>الضغط المطوّل</b> عليه يفعّله (ذهبي) أو يلغيه (باهت). والنقرة العادية تذكّر بذلك فقط.' },
