@@ -29598,7 +29598,7 @@ function initFreeSwipe() {
         freeTapPaused = false;
         if (was) pauseFreeAutoScroll();
         else { hideGharib(); startFreeAutoScroll(); }
-      } else if (was) startFreeAutoScroll();   // a word read on the way: carries on
+      } else if (was) { freeTapPaused = false; pauseFreeAutoScroll(); }   // reading a word stops it (a new slanting stroke starts it)
     } else if (freeSwipeAxis === 'x') {
       const p = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
       const dx = p.x - freeTouchStartX;
@@ -30642,14 +30642,13 @@ function wbwArmGroup() {
 // ---- the finger's gestures on the text (both layouts) ----
 // The direction of the first 14px of movement decides, by its angle
 // (0 = toward the right, 90 = up):
-//   within 20° of horizontal (0 / 180)  -> turning the page
-//   within 20° of vertical (90 / 270)   -> scrolling by hand
-//   anything between, upward (20°-70°, 110°-160°)    -> 'up': starts / stops the auto-scroll
-//   anything between, downward (200°-250°, 290°-340°) -> 'down': reads a word
-// (a finger rarely moves straight, so the straight bands are wide)
+//   within 10° of horizontal (0 / 180), a band of 20°  -> turning the page
+//   within 10° of vertical (90 / 270), a band of 20°   -> scrolling by hand
+//   anything between, upward (10°-80°, 100°-170°)    -> 'up': starts / stops the auto-scroll
+//   anything between, downward (190°-260°, 280°-350°) -> 'down': reads a word
 // Nothing moves natively (touch-action: pinch-zoom), so the browser never
 // starts scrolling before the angle is known.
-const GESTURE_BAND = 20;
+const GESTURE_BAND = 10;
 function gestureKind(dx, dy) {
   if (Math.hypot(dx, dy) < 14) return null;
   let a = Math.atan2(-dy, dx) * 180 / Math.PI;
@@ -35561,7 +35560,7 @@ function initBoundSwipe() {
         // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
         if (was) stopAutoScroll();
         else { hideGharib(); if (autoPlaying) stopAutoScroll(); startAutoScroll(); }
-      } else if (was) resumeAutoScroll();   // a word read on the way: carries on
+      } else if (was) stopAutoScroll();   // reading a word stops it (a new slanting stroke starts it)
     } else if (boundSwipeAxis === 'x') {
       const p = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
       const dx = p ? p.x - boundTouchStartX : 0;
@@ -36678,7 +36677,7 @@ function renderGuideTab() {
     { title: '٥. الشريط الأخضر السفلي', items: [
       { i: ['fab_free'], t: 'في العرض <b>الحر</b> (يُختار من «التخطيط»)، ومن اليمين إلى اليسار:' },
       { i: ['fab_rotate'], t: '<b>تبديل الاتجاه</b>: النقرة الأولى للعرض الأفقي، والثانية للعودة إلى العمودي. والتنقّل بين الجهتين الأفقيتين بتدوير الجهاز.' },
-      { i: ['fab_scroll', 'fab_scroll_on'], t: '<b>التمرير التلقائي</b>: يشغّله سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة، والسحبة المائلة التالية توقفه. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه. والنقر على كلمة لإظهار معناها أو لفتح نافذة الآية يوقفه، وكذلك تقليب الصفحة يميناً أو يساراً، ولا يعود إلا بسحبة مائلة جديدة. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.' },
+      { i: ['fab_scroll', 'fab_scroll_on'], t: '<b>التمرير التلقائي</b>: يشغّله سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة، والسحبة المائلة التالية توقفه. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه. والنقر على كلمة لإظهار معناها أو لفتح نافذة الآية يوقفه، وكذلك السحب على كلمة لقراءتها، وتقليب الصفحة يميناً أو يساراً، ولا يعود إلا بسحبة مائلة جديدة. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.' },
       { i: ['fab_scroll_recite'], t: 'وما دام شريط الاستماع ظاهراً يصير الزران لسرعة التلاوة، والرقم بالذهبي (الفقرة ٤).' },
       { i: ['fab_mic'], t: '<b>الأوامر الصوتية</b>: انقر الميكروفون وقل الأمر ثم اسكت قليلاً، فيُنفَّذ، مثل: «سورة الملك»، «جزء عشرة»، «استماع سورة يس». والأوامر كلها وأمثلتها في عنوان «أوامر صوتية».' },
       { i: ['fab_stop', 'fab_stop_off'], t: '<b>التوقف عند آخر السورة والجزء</b>: <b>الضغط المطوّل</b> عليه يفعّله (ذهبي) أو يلغيه (باهت). والنقرة العادية تذكّر بذلك فقط.' },
