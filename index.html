@@ -29575,7 +29575,18 @@ function initFreeSwipe() {
       }
     }
     if (freeSwipeAxis === 'd') {
-      diagMove(e.touches[0].clientX, e.touches[0].clientY);
+      // further on, the stroke as a whole may prove straight: it becomes
+      // the scroll or page turn it was meant to be
+      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy) : null;
+      if (g === 'x' || g === 'y') {
+        diagEnd(false);
+        freeSwipeAxis = g;
+        dragBase = wrap.scrollTop + dy;
+        vel = [{ t: Date.now(), y: p.y }];
+      } else diagMove(e.touches[0].clientX, e.touches[0].clientY);
+    }
+    if (freeSwipeAxis === 'd') {
+      // (handled above)
     } else if (freeSwipeAxis === 'x') {
       if (!swipeState && !freeSwipeBegin()) return;
       swipeMove(dx);
@@ -29592,8 +29603,13 @@ function initFreeSwipe() {
     const was = freeWasAutoScrollingBeforeTouch;
     if (freeSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
-      diagEnd();
-      if (kind === 'up') {
+      const pe = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+      const whole = gestureKind(pe.x - freeTouchStartX, pe.y - freeTouchStartY);
+      const valid = !whole || whole === kind;   // the whole stroke must slant the same way
+      diagEnd(valid);
+      if (!valid) {
+        if (was) startFreeAutoScroll();
+      } else if (kind === 'up') {
         // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
         freeTapPaused = false;
         if (was) pauseFreeAutoScroll();
@@ -30640,7 +30656,7 @@ function wbwArmGroup() {
 }
 
 // ---- the finger's gestures on the text (both layouts) ----
-// The direction of the first 14px of movement decides, by its angle
+// The direction of the first 30px of movement decides, by its angle
 // (0 = toward the right, 90 = up):
 //   within 10° of horizontal (0 / 180), a band of 20°  -> turning the page
 //   within 10° of vertical (90 / 270), a band of 20°   -> scrolling by hand
@@ -30650,7 +30666,9 @@ function wbwArmGroup() {
 // starts scrolling before the angle is known.
 const GESTURE_BAND = 10;
 function gestureKind(dx, dy) {
-  if (Math.hypot(dx, dy) < 14) return null;
+  // (judged over 30px: at the very start a finger's contact rolls sideways a
+  // little, which made straight strokes look slanted)
+  if (Math.hypot(dx, dy) < 30) return null;
   let a = Math.atan2(-dy, dx) * 180 / Math.PI;
   if (a < 0) a += 360;
   const off = (t) => Math.abs(a - t);
@@ -30744,10 +30762,20 @@ function diagMove(cx, cy) {
   }
 }
 // returns true when the stroke did something
-function diagEnd() {
+// valid = false: the whole stroke, start to end, turned out not slanting
+// after all (a straight scroll whose first part leaned): it does nothing,
+// and a word it was about to read is taken back
+function diagEnd(valid = true) {
   const d = diagStroke;
   diagStroke = null;
   if (!d) return false;
+  if (!valid) {
+    if (d.kind === 'down' && d.shown && d.added) {
+      wbwPending = wbwPending.filter((w) => w !== d.shown.hit);
+      if (wbwPending.length) { wbwShowHighlight(); wbwArmGroup(); } else wbwStop();
+    } else if (d.kind === 'down' && wbwPending.length) wbwArmGroup();
+    return false;
+  }
   if (d.kind === 'down') {
     if (d.shown || wbwPending.length) wbwArmGroup();
     return !!d.shown;
@@ -35532,7 +35560,18 @@ function initBoundSwipe() {
       }
     }
     if (boundSwipeAxis === 'd') {
-      diagMove(e.touches[0].clientX, e.touches[0].clientY);
+      // further on, the stroke as a whole may prove straight: it becomes
+      // the scroll or page turn it was meant to be
+      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy) : null;
+      if (g === 'x' || g === 'y') {
+        diagEnd(false);
+        boundSwipeAxis = g;
+        landscapeDragBaseScrollTop = wrap.scrollTop + dy;
+        landscapeVelTracker = [{ t: Date.now(), y: p.y }];
+      } else diagMove(e.touches[0].clientX, e.touches[0].clientY);
+    }
+    if (boundSwipeAxis === 'd') {
+      // (handled above)
     } else if (boundSwipeAxis === 'x') {
       if (!swipeState && !swipeBegin()) return;
       swipeMove(dx);
@@ -35555,8 +35594,13 @@ function initBoundSwipe() {
     const was = boundWasAnimatingBeforeTouch;
     if (boundSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
-      diagEnd();
-      if (kind === 'up') {
+      const pe = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
+      const whole = pe ? gestureKind(pe.x - boundTouchStartX, pe.y - boundTouchStartY) : null;
+      const valid = !whole || whole === kind;   // the whole stroke must slant the same way
+      diagEnd(valid);
+      if (!valid) {
+        if (was) resumeAutoScroll();
+      } else if (kind === 'up') {
         // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
         if (was) stopAutoScroll();
         else { hideGharib(); if (autoPlaying) stopAutoScroll(); startAutoScroll(); }
