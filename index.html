@@ -35741,6 +35741,9 @@ if (window.visualViewport) {
 }
 
 function applyLandscapeMode() {
+  // any rotation (portrait <-> landscape, or one landscape side to the
+  // other) stops a moving auto-scroll; a slanting stroke starts it again
+  try { stopAutoScrollFully(); } catch (e) {}
   document.body.classList.remove('landscape-lock', 'landscape-lock-2');
   if (rotationState === 1) document.body.classList.add('landscape-lock');
   else if (rotationState === 2) document.body.classList.add('landscape-lock', 'landscape-lock-2');
@@ -35925,6 +35928,10 @@ if (screen.orientation && screen.orientation.addEventListener) {
 } else {
   window.addEventListener('orientationchange', handlePossibleDeviceRotation);
 }
+// the screen itself turning (the phone's own auto-rotate) stops it too
+function stopAutoScrollOnTurn() { try { stopAutoScrollFully(); } catch (e) {} }
+if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', stopAutoScrollOnTurn);
+else window.addEventListener('orientationchange', stopAutoScrollOnTurn);
 
 function enterLandscape() {
   ensureDeviceOrientationListening();
