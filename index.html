@@ -100,8 +100,12 @@ header{background:#0E4433;color:#F6EFDC;padding:8px 16px;padding-top:calc(8px + 
 :root{--hdrMenuW:44px;--hdrDarkW:40px;--hdrGap:6px;}
 @media (max-width:340px){:root{--hdrMenuW:38px;--hdrDarkW:34px;}}
 #menuBtn{width:var(--hdrMenuW);padding:0;}
-#darkModeBtn{width:var(--hdrDarkW);}
-#headerSearch{flex:0 0 calc(var(--hdrMenuW) + var(--hdrGap) + var(--hdrDarkW)) !important;width:calc(var(--hdrMenuW) + var(--hdrGap) + var(--hdrDarkW)) !important;}
+/* the day/night button as wide as the menu button, the search box as wide
+   as both with the gap between them; the bar's two ends line up with the
+   bottom bar's (same side padding as #autoFab/#freeAutoFab) */
+#darkModeBtn{width:var(--hdrMenuW);}
+#headerSearch{flex:0 0 calc(2 * var(--hdrMenuW) + var(--hdrGap)) !important;width:calc(2 * var(--hdrMenuW) + var(--hdrGap)) !important;}
+body:not(.landscape-lock) header{padding-left:max(8px, calc((100% - 744px) / 2));padding-right:max(8px, calc((100% - 744px) / 2));}
 /* Landscape: everything on one line, centred - hijri date (with هـ), 7mm,
    clock, 7mm, day name, 7mm, gregorian date (with م); at least 5mm clear of
    both edges (see headerDatesLandscapeLayout). */
@@ -578,7 +582,7 @@ body.dark-mode #floatingFrameBar .frame-bar{background:linear-gradient(180deg,#5
 body.embedded-preview .frame-bar{font-size:12px;min-height:26px;padding:4px 10px;}
 body.embedded-preview .frame-bar .surahs{font-size:15px;}
 body.embedded-preview .frame-bar .side-slot{width:28px;height:28px;font-size:12px;}
-body.embedded-preview .bookmarkBtn{width:14px;height:28px;}
+body.embedded-preview .bookmarkBtn{width:28px;height:28px;}
 /* ---- New fixed floating-bar layout ----
    The page-number circle and the bookmark are absolutely positioned at the
    bar's own outer edges (far left / far right respectively) and never move;
@@ -614,9 +618,13 @@ body.embedded-preview .bookmarkBtn{width:14px;height:28px;}
    within each puts both lines' first glyph at that shared right edge,
    regardless of the two labels' different lengths - centering each line
    individually (the old behavior) left them staggered instead. */
-.fbFromTo{display:flex;flex-direction:column;align-items:stretch;justify-content:center;font-family:sans-serif;font-weight:700;font-size:23.4px;line-height:1.05;color:#0E4433;flex-shrink:0;box-sizing:border-box;}
-.fbFromTo .fromToLine{text-align:right;}
-body.dark-mode .fbFromTo{color:#EFE8D6;}
+.fbFromTo{display:flex;flex-direction:column;align-items:stretch;justify-content:center;font-family:sans-serif;font-weight:700;font-size:23.4px;line-height:1.05;color:#0B2A1E;flex-shrink:0;box-sizing:border-box;
+  /* like the quarter mark with the gold inside: gold, a dark frame, no inner frame */
+  background:#E7C766;border:2.5px solid #0B2A1E;border-radius:6px;padding:0 .14em;}
+.fbFromTo:empty{visibility:hidden;}
+.fbFromTo .fromToLine{text-align:center;}
+.fbRubMark{display:inline-flex;align-items:center;line-height:0;}
+.fbRubMark svg{display:block;width:1.2em;height:1.4em;}
 /* Same font-size as .fbNameGroup's own letters, and the same ratio it uses
    for its numbers, so ج/ح/ر and their digits read at the same size as every
    other letter/number in the bar instead of the smaller size they used to
@@ -714,7 +722,11 @@ body.dark-mode .fbNameGroup .surah-place-icon-kaaba{background:#EFE8D6;border-ra
 /* Same dark green as the page-number circle, per request - was gold - and
    matched to the circle's own height (36px) rather than its own old 22px,
    while its width stays exactly what it was. */
-.bookmarkBtn{width:17px;height:36px;background:#0E4433;border:none;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);}
+.bookmarkBtn{width:36px;height:36px;background:transparent;border:none;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;position:relative;}
+/* the ribbon: as tall as the page-number circle, broad and short */
+.bookmarkBtn::before{content:'';position:absolute;left:7px;right:7px;top:0;bottom:0;background:#0E4433;clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);pointer-events:none;}
+/* its box exactly like the page-number circle's */
+#floatingFrameBar .fbBookmarkSlot{padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;background:var(--fbFrameBg);box-shadow:var(--fbFrameShadow);}
 .frame-bar .side-slot:empty{visibility:hidden;}
 /* The inner golden frame is gone by request - .pageLinesX now just
    provides a small amount of internal breathing room, not a second
@@ -1118,8 +1130,8 @@ body.dark-mode .frame-bar{border-color:#C9A227;color:#EFE8D6;}
 body.dark-mode .frame-bar .surahs{color:#EFE8D6;}
 body.dark-mode .side-slot{border-color:#C9A227;color:#EFE8D6;}
 body.dark-mode .pageSideLine{background:#5B8A72;}
-body.dark-mode .bookmarkBtn{background:#F6EFDC;}
-body.dark-mode .fbBookmarkSlot{filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 3px rgba(0,0,0,.6));}
+body.dark-mode .bookmarkBtn::before{background:#F6EFDC;}
+
 .dl-surah-row{display:flex;align-items:center;gap:8px;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
 .dl-surah-label{flex:1;min-width:0;font-family:sans-serif;font-size:19px;font-weight:800;color:#211C14;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .dl-surah-btn{flex-shrink:0;font-family:sans-serif;font-size:17px;font-weight:800;padding:5px 12px;border-radius:12px;cursor:pointer;min-width:88px;}
@@ -27135,6 +27147,13 @@ function rubGridSvg(globalRub, isEnd) {
   // mark sits on screen (see findCurrentRubIndex).
   return '<span class="rubgrid8" data-rub="' + globalRub + '" title="' + title + '">' + svg + '</span>';
 }
+// just the quarter mark's drawing (for the gold bar), without the text
+// mark's wrapper (whose class and data-rub the page trackers look for)
+function rubMarkSvg(globalRub) {
+  const h = rubGridSvg(globalRub || 1);
+  const i = h.indexOf('<svg'), j = h.lastIndexOf('</svg>');
+  return i >= 0 && j > i ? h.slice(i, j + 6) : '';
+}
 function rubGridSvgAbs(globalRub) {
   // Same grid, absolutely positioned - used where the rub' start coincides
   // with a surah's very first ayah (see needsRubStart/pendingRubStart) and
@@ -28032,8 +28051,10 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
   const iconSrc = isMedinan ? DOME_ICON_SRC : KAABA_ICON_SRC;
   const iconAlt = isMedinan ? 'مدنية' : 'مكية';
   const iconClass = isMedinan ? 'surah-place-icon' : 'surah-place-icon surah-place-icon-kaaba';
+  // the surah's first and last pages, just the two numbers, in a gold box
+  // like the quarter mark's
   const fromToHTML = content.fromPage
-    ? ('<div class="fromToLine">من ' + toArabicDigits(content.fromPage) + '</div><div class="fromToLine">إلى ' + toArabicDigits(content.toPage) + '</div>')
+    ? ('<div class="fromToLine">' + toArabicDigits(content.fromPage) + '</div><div class="fromToLine">' + toArabicDigits(content.toPage) + '</div>')
     : '';
   // Landscape spells juz/hizb/quarter out in full (جزء/حزب/ربع) instead of
   // the single-letter portrait abbreviation (ج/ح/ر) - landscapeMode is a
@@ -28042,7 +28063,6 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
   // reflects the bar's current orientation.
   const juzLabel = landscapeMode ? 'جزء' : 'ج';
   const hizbLabel = landscapeMode ? 'حزب' : 'ح';
-  const rubLabel = landscapeMode ? 'ربع' : 'ر';
   return '<div class="frame-bar frame-bar-top">' +
     '<div class="fbBookmarkSlot"><button class="bookmarkBtn" aria-label="حفظ الصفحة"></button></div>' +
     '<div class="fbCircleSlot"><div class="side-slot">' + nAr + '</div></div>' +
@@ -28062,7 +28082,8 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
         '<span class="surah-bracket">]</span>' +
       '</span>' +
       '<span class="fbHizb' + (sid && sid < 114 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid && sid < 114 ? sid + 1 : '') + '" aria-label="بداية السورة اللاحقة"><span class="fbNavArrow fbNavArrow-l" aria-hidden="true"></span><span class="fbNavRow">' + hizbLabel + '<span class="frame-num fbNum-hizb">' + toArabicDigits(content.hizb) + '</span></span></span>' +
-      '<span class="fbRub">' + rubLabel + '<span class="frame-num fbNum-rub">' + toArabicDigits(content.rub) + '</span></span>' +
+      // the quarter: the same mark as at a quarter's start in the text
+      '<span class="fbRub"><span class="fbRubMark">' + rubMarkSvg(content.rubIndex || (content.hizb && content.rub ? (content.hizb - 1) * 4 + content.rub : 1)) + '</span></span>' +
     '</div>' +
   '</div>';
 }
@@ -28079,6 +28100,7 @@ function computePageMeta(n, surahOverride, rubIndexOverride) {
   const topSurahId = (surahOverride !== undefined && surahOverride !== null) ? surahOverride : surahAtPage(n);
   const rubIndex = rubIndexOverride || rubAtPage(n);
   return {
+    rubIndex,
     juz: Math.ceil(rubIndex / 8),
     hizb: Math.ceil(rubIndex / 4),
     rub: ((rubIndex - 1) % 4) + 1,
@@ -28449,6 +28471,10 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   // page-number square, so all four line up at top and bottom
   const boxH = localRect(circleSlot).height;
   [nameGroup.querySelector('.fbNums'), nameGroup.querySelector('.fbNameZone'), nameGroup.querySelector('.surah-place-icon')].forEach((el) => { if (el && boxH) el.style.height = boxH + 'px'; });
+  // the from/to box and the quarter mark are as tall as those boxes too
+  fromTo.style.height = boxH ? boxH + 'px' : '';
+  const rubSvg = rub.querySelector('svg');
+  if (rubSvg && boxH) { rubSvg.style.height = boxH + 'px'; rubSvg.style.width = (boxH * 12.8 / 15) + 'px'; }
 
   const baseFontPx = {
     fromTo: parseFloat(getComputedStyle(fromTo).fontSize),
@@ -28467,8 +28493,9 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   const barLocalRect0 = localRect(barEl);
   const barCs0 = getComputedStyle(barEl);
   const barContentHeight = barLocalRect0.height - parseFloat(barCs0.borderTopWidth) - parseFloat(barCs0.borderBottomWidth) - parseFloat(barCs0.paddingTop) - parseFloat(barCs0.paddingBottom);
-  const fromToNaturalHeight1 = localRect(fromTo).height;
-  const maxScaleVertical = fromToNaturalHeight1 > 0 ? (barContentHeight / fromToNaturalHeight1) * 0.96 : 1.35;
+  // (the from/to box now has the boxes' fixed height; its two lines are
+  // fitted inside it separately below)
+  const maxScaleVertical = 1.6;
 
   // Reserved widths, all measured at this base (scale=1) font-size - text
   // width scales linearly with font-size for a fixed font, so the eventual
@@ -28484,14 +28511,13 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   // The reserved width has to cover the wider of the two lines' LABEL text
   // too ("من "/"إلى "), not just the digits after it, or a real from/to
   // pair can render wider than the reservation and eat into its own gap.
-  const labelW = measureWithFontOf(fromTo, (probe) => {
-    probe.textContent = 'إلى ';
-    return localRect(probe).width;
-  }) || 0;
-  const fromToResW = labelW + dFromTo * 3 + 2; // wider label + up to 3 page digits
+  const fromToResW = dFromTo * 3 + 2; // up to 3 page digits (the box's own padding comes on top)
   const nameResW = measureWidestSurahNameWidth(nameText || nameGroup);
 
-  fromTo.style.minWidth = fromToResW + 'px';
+  // (border-box: the box's own frame and padding come on top of the digits)
+  const ftCs = getComputedStyle(fromTo);
+  const ftExtra = parseFloat(ftCs.borderLeftWidth) + parseFloat(ftCs.borderRightWidth) + parseFloat(ftCs.paddingLeft) + parseFloat(ftCs.paddingRight);
+  fromTo.style.minWidth = (fromToResW + ftExtra) + 'px';
   if (orderNum) orderNum.style.minWidth = orderResW + 'px';
   if (countNum) countNum.style.minWidth = countResW + 'px';
   if (nameText) nameText.style.minWidth = (nameResW * 1.04 + 2) + 'px';
@@ -28600,12 +28626,14 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   scale = Math.max(0.3, scale * scaleMul); // < 1 only on a re-run that makes room to centre the surah brackets (see below)
 
   const bold = 800; // round-3: always the heaviest available weight, not just once there's room to spare
-  fromTo.style.fontSize = (baseFontPx.fromTo * scale) + 'px'; fromTo.style.fontWeight = String(bold);
+  // the two page numbers fill the box's height, two lines one above the other
+  const ftInner = boxH ? boxH - 2 * parseFloat(getComputedStyle(fromTo).borderTopWidth || 0) : 0;
+  fromTo.style.fontSize = (ftInner ? Math.min(baseFontPx.fromTo * scale, ftInner / 2.12) : baseFontPx.fromTo * scale) + 'px'; fromTo.style.fontWeight = String(bold);
   juz.style.fontSize = (baseFontPx.juz * scale) + 'px'; juz.style.fontWeight = String(bold);
   hizb.style.fontSize = (baseFontPx.hizb * scale) + 'px'; hizb.style.fontWeight = String(bold);
   rub.style.fontSize = (baseFontPx.rub * scale) + 'px'; rub.style.fontWeight = String(bold);
   nameGroup.style.fontSize = (baseFontPx.name * scale) + 'px'; nameGroup.style.fontWeight = String(bold);
-  fromTo.style.minWidth = (fromToResW * scale) + 'px';
+  fromTo.style.minWidth = (fromToResW * (parseFloat(fromTo.style.fontSize) / baseFontPx.fromTo) + ftExtra) + 'px';
   if (orderNum) orderNum.style.minWidth = (orderResW * scale) + 'px';
   if (countNum) countNum.style.minWidth = (countResW * scale) + 'px';
   if (nameText) nameText.style.minWidth = ((nameResW * 1.04 + 2) * scale) + 'px';
