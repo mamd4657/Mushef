@@ -662,7 +662,7 @@ body.dark-mode #floatingFrameBar .fbNavArrow{color:#E06666;}
 #floatingFrameBar .fb-land .fbNums .frame-num.fbNum-order{padding-left:.5em;}
 #floatingFrameBar .fb-land .fbNums .frame-num.fbNum-count{padding-right:.5em;}
 /* landscape: the ribbon starts 2mm below its box's top */
-#floatingFrameBar .fb-land .bookmarkBtn::before{top:calc(2mm - 1.5px);}
+#floatingFrameBar .bookmarkBtn::before{top:calc(1mm - 1.5px);} /* 1mm below the frame's inner edge (the slot has 1.5px padding), upright and turned alike */
 #floatingFrameBar .fbNavArrow{display:block;position:relative;align-self:stretch;margin:0 .08em .06em;height:0.46em;pointer-events:none;flex-shrink:0;}
 #floatingFrameBar .fbNavArrow::before{content:'';position:absolute;top:50%;height:var(--shaft,0.21em);transform:translateY(-50%);background:currentColor;border-radius:0;}
 #floatingFrameBar .fbNavArrow::after{content:'';position:absolute;top:0;bottom:0;width:0.42em;background:currentColor;}
@@ -739,7 +739,7 @@ body.dark-mode .fbNameGroup .surah-place-icon-kaaba{background:#EFE8D6;border-ra
    while its width stays exactly what it was. */
 .bookmarkBtn{width:36px;height:36px;background:transparent;border:none;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;position:relative;}
 /* the ribbon: as tall as the page-number circle, broad and short */
-.bookmarkBtn::before{content:'';position:absolute;left:7px;right:7px;top:0;bottom:0;background:#0E4433;clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);pointer-events:none;}
+.bookmarkBtn::before{content:'';position:absolute;left:7px;right:7px;top:0;bottom:0;background:#0E4433;border-radius:3.5px 3.5px 0 0;clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);pointer-events:none;}
 /* its box exactly like the page-number circle's */
 #floatingFrameBar .fbBookmarkSlot{padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;background:var(--fbFrameBg);box-shadow:var(--fbFrameShadow);}
 .frame-bar .side-slot:empty{visibility:hidden;}
