@@ -40388,9 +40388,9 @@ function renderShareTab() {
     const words = [];
     L.items.forEach((it) => { const pts = wordJoints(it); if (pts) words.push(pts); });
     if (!words.length) return plan;
-    let gap = (avail - (L.right - L.left)) * factor - 2;
-    if (gap <= tw) return plan;
     const nGaps = Math.max(0, L.items.length - 1);
+    let gap = nGaps ? (avail - (L.right - L.left)) * factor - 2 : (avail - (L.right - L.left) - 0.5) * (factor > 0.98 ? 1 : factor);
+    if (gap < tw) return plan;
     const joints = words.reduce((n, p) => n + p.length, 0);
     const k1 = Math.min(Math.floor(gap / tw), joints * 2);
     const left1 = spread(words, k1, plan, 2);
@@ -40425,18 +40425,98 @@ function renderShareTab() {
     const rs = range.getClientRects();
     return rs.length ? toLocal(rs[rs.length - 1]) : null;
   }
-  function processPara(para) {
+  // Undo everything processPara did: kashida out, the forced line ends back
+  // to plain spaces, the paragraph's own styles cleared.
+  function resetPara(para) {
     removeInsertedKashida(para);
+    if (para.dataset.kbr) {
+      kashidaTextNodes(para).forEach((n) => { if (n.nodeValue.indexOf('\n') !== -1) n.nodeValue = n.nodeValue.replace(/\n/g, ' '); });
+      delete para.dataset.kbr;
+    }
+    if (para._kxm) { para._kxm.forEach(([el, side]) => { el.style[side] = ''; }); para._kxm = null; }
+    para.style.whiteSpace = '';
+    para.style.textAlign = '';
+    para.style.textAlignLast = '';
+  }
+  window.freeKashidaReset = resetPara;
+  // Every line of the paragraph - its last one too - is made exactly as wide
+  // as the others. The paragraph (the text of a page, or of a surah on it)
+  // is first laid out on one long line to measure each word, ayah number
+  // and mark; then the places to end the lines are chosen for the whole
+  // paragraph at once (the same number of lines the browser would make), so
+  // the room left over is shared out evenly over all the lines instead of
+  // all landing on the last one. Each line's leftover is filled as before
+  // (kashida up to two on a joint, then a second space at most, then more
+  // kashida), and the chosen line ends are fixed by turning those spaces
+  // into line breaks (white-space: pre-line), so nothing moves afterwards.
+  function processPara(para) {
+    resetPara(para);
     const cs = getComputedStyle(para);
     const fontPx = parseFloat(cs.fontSize) || 24;
     const avail = para.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     if (!avail) return;
-    para.style.textAlign = 'right';
-    para.style.textAlignLast = 'right';
+    const toLocal = toLocalFactory();
+    const range = document.createRange();
+    let ok = false;
+    // which text may break at its spaces (asked before the paragraph is
+    // put on one line below, which would make all of it nowrap)
+    const breakable = new Set();
+    kashidaTextNodes(para).forEach((node) => {
+      if (node.nodeValue.indexOf(' ') === -1 || !node.parentElement) return;
+      const w = getComputedStyle(node.parentElement).whiteSpace;
+      if (!/nowrap|^pre$/.test(w)) breakable.add(node);
+    });
     try {
-      const toLocal = toLocalFactory();
-      const lines = measureLines(para, fontPx, toLocal);
-      if (lines.length < 2) return;
+      para.style.whiteSpace = 'nowrap';
+      para.style.textAlign = 'right';
+      para.style.textAlignLast = 'right';
+      // the items, on one line, right to left
+      const items = [];
+      kashidaTextNodes(para).forEach((node) => {
+        const v = node.nodeValue;
+        const re = /[^\s\u00a0]+/g; let m;
+        while ((m = re.exec(v))) {
+          range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
+          const rs = range.getClientRects();
+          if (!rs.length) continue;
+          let r = toLocal(rs[0]);
+          for (let i = 1; i < rs.length; i++) { const q = toLocal(rs[i]); r = { left: Math.min(r.left, q.left), right: Math.max(r.right, q.right), top: r.top, bottom: r.bottom }; }
+          items.push({ node, start: m.index, word: m[0], rect: r });
+        }
+      });
+      para.querySelectorAll('.ayahnum, .ayahnum-badge, .rubgrid8, .rubmark, .sajdah-mark, .divine-name').forEach((el) => {
+        if (el.parentElement && el.parentElement.closest('.ayahnum, .ayahnum-badge, .rubgrid8, .rubmark, .sajdah-mark, .divine-name')) return;
+        const r = el.getBoundingClientRect(); if (r.width || r.height) items.push({ el, rect: toLocal(r) });
+      });
+      const N = items.length;
+      if (N < 2) { resetPara(para); para.dataset.kx = Math.round(avail) + '|' + fontPx; return; }
+      items.forEach((it) => { it.cx = (it.rect.left + it.rect.right) / 2; });
+      items.sort((p, q) => q.cx - p.cx);
+      // where a line may end: a plain space that is allowed to break
+      // (not the no-break space tying an ayah number to its word)
+      const brk = new Array(N + 1).fill(null); // brk[k]: the space between item k-1 and item k
+      kashidaTextNodes(para).forEach((node) => {
+        const v = node.nodeValue;
+        if (!breakable.has(node)) return;
+        for (let i = v.indexOf(' '); i !== -1; i = v.indexOf(' ', i + 1)) {
+          range.setStart(node, i); range.setEnd(node, i + 1);
+          const rs = range.getClientRects();
+          if (!rs.length || rs[0].width < 0.3) continue;
+          const r = toLocal(rs[0]), x = (r.left + r.right) / 2;
+          let k = 0; while (k < N && items[k].cx > x) k++;
+          if (k > 0 && k < N && !brk[k]) brk[k] = { node, idx: i };
+        }
+      });
+      // the sajdah mark ۩ stays on the line of the word before it
+      for (let k = 1; k < N; k++) {
+        const it = items[k];
+        if (brk[k] && ((it.word && it.word.indexOf('۩') !== -1) || (it.el && it.el.classList.contains('sajdah-mark')))) brk[k] = null;
+      }
+      // widths: a run of items a..b-1 on one line
+      const width = (a, b) => items[a].rect.right - items[b - 1].rect.left;
+      let spaceW = 0, nsp = 0;
+      for (let k = 1; k < N; k++) if (brk[k]) { const g = items[k - 1].rect.left - items[k].rect.right; if (g > 0 && g < fontPx) { spaceW += g; nsp++; } }
+      spaceW = nsp ? spaceW / nsp : fontPx * 0.25;
       const probe = document.createElement('span');
       probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;';
       probe.textContent = 'ب' + 'ـ'.repeat(20) + 'ب';
@@ -40444,43 +40524,107 @@ function renderShareTab() {
       const w20 = probe.offsetWidth;
       probe.textContent = 'بب';
       const w0 = probe.offsetWidth;
-      probe.textContent = 'ب ب';
-      const w1 = probe.offsetWidth;
       probe.remove();
       const tw = Math.max(1, (w20 - w0) / 20 || textWidth('ـ', fontPx));
-      const spaceW = Math.max(1, w1 - w0);
-      // every line but the paragraph's last; each line's first and last item
-      // (by position: rightmost and leftmost) tell whether it still holds together
-      const work = lines.slice(0, -1).map((L) => {
-        const byX = L.items.slice().sort((p, q) => q.rect.right - p.rect.right);
-        return { L, first: byX[0], last: byX[byX.length - 1], factor: 0.98 };
+      items.forEach((it) => { const p = wordJoints(it); it.joints = p ? p.length : 0; });
+      const jointsPre = [0], gapsPre = [0, 0];
+      items.forEach((it, i) => jointsPre.push(jointsPre[i] + it.joints));
+      for (let k = 1; k < N; k++) gapsPre.push(gapsPre[k] + (brk[k] ? 1 : 0));
+      const A = avail - 1; // a hair of room so the browser never wraps a full line
+      // how many lines the browser would make (greedy), and the starts
+      let nLines = 0;
+      for (let s = 0; s < N;) {
+        let e = s + 1, last = -1;
+        while (e <= N) { if ((e === N || brk[e]) && width(s, e) <= A) last = e; else if (width(s, e) > A) break; e++; }
+        if (last === -1) { last = s + 1; while (last < N && !brk[last]) last++; }
+        nLines++; s = last;
+      }
+      // best line ends for exactly nLines lines: the leftover room as even
+      // as possible over the lines (sum of squares), every line fillable
+      const INF = 1e30;
+      const ends = [];
+      for (let k = 1; k < N; k++) if (brk[k]) ends.push(k);
+      ends.push(N);
+      const pos = [0].concat(ends); // possible line starts/ends
+      const P = pos.length;
+      const cost = (a, b) => {
+        const w = width(pos[a], pos[b]);
+        if (w > A) return b === a + 1 ? 0 : INF; // one piece wider than the line (huge type): alone on its line, as the browser would
+        const d = A - w;
+        const gaps = gapsPre[pos[b]] - gapsPre[pos[a] + 1 > pos[b] ? pos[b] : pos[a] + 1];
+        const joints = jointsPre[pos[b]] - jointsPre[pos[a]];
+        let c = d * d;
+        if (!joints && d > gaps * spaceW + 1) c += 1e12; // can't be filled
+        else if (!gaps) { const r = d - Math.floor(d / tw) * tw; c += 1e4 * r * r; } // one word alone: only whole kashidas
+        return c;
+      };
+      let dp = new Array(P).fill(INF); dp[0] = 0;
+      const back = [];
+      let best = INF, bestL = nLines;
+      for (let L = 1; L <= nLines + 1; L++) {
+        const nd = new Array(P).fill(INF), bk = new Array(P).fill(-1);
+        for (let b = 1; b < P; b++) {
+          for (let a = b - 1; a >= 0; a--) {
+            if (dp[a] >= INF) { if (width(pos[a], pos[b]) > A) break; continue; }
+            const c = cost(a, b);
+            if (c >= INF) break;
+            if (dp[a] + c < nd[b]) { nd[b] = dp[a] + c; bk[b] = a; }
+          }
+        }
+        back.push(bk); dp = nd;
+        if (L === nLines) { best = dp[P - 1]; }
+        else if (L === nLines + 1 && best >= 1e12 && dp[P - 1] < best) { best = dp[P - 1]; bestL = L; }
+      }
+      let lines = [];
+      if (best < INF) {
+        let b = P - 1;
+        for (let L = bestL - 1; L >= 0; L--) { const a = back[L][b]; lines.unshift([pos[a], pos[b]]); b = a; }
+      } else { return; } // (a word wider than the line - leave the browser's layout)
+      const work = lines.map(([a, b]) => {
+        const its = items.slice(a, b);
+        return { L: { items: its, left: items[b - 1].rect.left, right: items[a].rect.right }, first: its[0], last: its[its.length - 1], factor: 0.985, over: width(a, b) > A };
       });
-      const range = document.createRange();
+      // fix the line ends
+      lines.forEach(([a]) => { if (a > 0) { const p = brk[a]; const v = p.node.nodeValue; p.node.nodeValue = v.slice(0, p.idx) + '\n' + v.slice(p.idx + 1); } });
+      para.dataset.kbr = '1';
+      // a mark (quarter, sajdah) that starts or ends a line sits right on
+      // the edge, as a word would - its outer margin is dropped there (the
+      // widths above were measured without it)
+      para._kxm = [];
+      work.forEach((w) => {
+        if (w.first.el) { w.first.el.style.marginRight = '0'; para._kxm.push([w.first.el, 'marginRight']); }
+        if (w.last.el) { w.last.el.style.marginLeft = '0'; para._kxm.push([w.last.el, 'marginLeft']); }
+      });
+      para.style.whiteSpace = 'pre-line';
+      para.style.textAlign = 'right';
+      para.style.textAlignLast = 'right';
       const tol = fontPx * 0.6;
-      // Put the kashida in; if a line's last word was pushed down to the next
-      // line (this phone's font drew the tatweel a little wider than
-      // measured), trim just that line and try again - the others keep theirs.
-      // (A line after one that broke may break only because of it, so only
-      // the first of a run of broken lines is trimmed each time.)
-      for (let attempt = 0; attempt < 60; attempt++) {
+      const pr = toLocal(para.getBoundingClientRect());
+      const edgeL = pr.left + (parseFloat(cs.paddingLeft) || 0), edgeR = pr.right - (parseFloat(cs.paddingRight) || 0);
+      // Put the kashida in; a line whose last word dropped down (this
+      // phone's font drew the tatweel a little wider than measured) is
+      // trimmed and tried again - each line stands alone now.
+      let plans = [];
+      for (let attempt = 0; attempt < 40; attempt++) {
         removeInsertedKashida(para);
-        const inserts = applyPlans(work.map((w) => (w.factor > 0.05 ? planLine(w.L, avail, tw, spaceW, w.factor) : new Map())));
-        let anyBad = false, prevBad = false;
-        const toTrim = [];
+        plans = work.map((w) => (w.factor > 0.05 ? planLine(w.L, avail, tw, spaceW, w.factor) : new Map()));
+        const inserts = applyPlans(plans);
+        let anyBad = false;
         work.forEach((w) => {
+          if (w.over) return;
           const a = itemRectNow(w.first, inserts, toLocal, range), z = itemRectNow(w.last, inserts, toLocal, range);
-          const bad = !a || !z || Math.abs((a.top + a.bottom) / 2 - (z.top + z.bottom) / 2) > tol;
-          if (bad) { anyBad = true; if (!prevBad) toTrim.push(w); }
-          prevBad = bad;
+          const bad = !a || !z || Math.abs((a.top + a.bottom) / 2 - (z.top + z.bottom) / 2) > tol || z.left < edgeL - 0.75 || a.right > edgeR + 0.75;
+          if (bad) { anyBad = true; w.factor = w.factor > 0.5 ? w.factor - 0.03 : w.factor * 0.6; }
         });
         if (!anyBad) break;
-        toTrim.forEach((w) => { w.factor = w.factor > 0.5 ? w.factor - 0.04 : w.factor * 0.6; });
-        if (attempt === 59) removeInsertedKashida(para);
+        if (attempt === 39) { removeInsertedKashida(para); plans = []; }
       }
+      para.style.textAlign = 'justify';
+      para.style.textAlignLast = 'justify';
       para.dataset.kx = Math.round(avail) + '|' + fontPx;
+      ok = true;
     } finally {
-      para.style.textAlign = '';
-      para.style.textAlignLast = '';
+      if (!ok) resetPara(para);
     }
   }
   // kept for the callers below
@@ -40515,7 +40659,7 @@ function renderShareTab() {
         const cs = getComputedStyle(para);
         const key = Math.round(para.clientWidth) + '|' + (parseFloat(cs.fontSize) || 0);
         if (para.dataset.kx === key) return;
-        try { processParaSafely(para); } catch (e) { removeInsertedKashida(para); }
+        try { processParaSafely(para); } catch (e) { resetPara(para); }
       });
     });
     pending.clear();
@@ -40531,7 +40675,7 @@ function renderShareTab() {
       const cs = getComputedStyle(para);
       const key = Math.round(para.clientWidth) + '|' + (parseFloat(cs.fontSize) || 0);
       if (para.dataset.kx === key) return;
-      try { processParaSafely(para); } catch (e) { removeInsertedKashida(para); }
+      try { processParaSafely(para); } catch (e) { resetPara(para); }
     });
   }
   window.freeKashidaNow = processNow;
