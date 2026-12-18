@@ -652,6 +652,15 @@ body.dark-mode .fbFromTo{color:#F6EFDC;border-color:var(--fbFrameC);}
 #floatingFrameBar .fbNavArrow{color:#C62828;}
 body.dark-mode #floatingFrameBar .fbNavArrow{color:#E06666;}
 #floatingFrameBar .fb-land .fbNavLabel{margin-left:.3em;}
+/* landscape: the two halves of the numbers' box equal, so the line between
+   them is in its middle, each number a clear space away from it */
+#floatingFrameBar .fb-land .fbNums .frame-num{flex:1 1 0;min-width:0 !important;}
+/* each number close to the line between them, with a clear space from it
+   (wider in landscape) */
+#floatingFrameBar .fbNums .frame-num.fbNum-order{justify-content:flex-end;padding-left:.28em;}
+#floatingFrameBar .fbNums .frame-num.fbNum-count{justify-content:flex-start;padding-right:.28em;}
+#floatingFrameBar .fb-land .fbNums .frame-num.fbNum-order{padding-left:.5em;}
+#floatingFrameBar .fb-land .fbNums .frame-num.fbNum-count{padding-right:.5em;}
 /* landscape: the ribbon starts 2mm below its box's top */
 #floatingFrameBar .fb-land .bookmarkBtn::before{top:calc(2mm - 1.5px);}
 #floatingFrameBar .fbNavArrow{display:block;position:relative;align-self:stretch;margin:0 .08em .06em;height:0.46em;pointer-events:none;flex-shrink:0;}
@@ -28555,8 +28564,8 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   const ftExtra = parseFloat(ftCs.borderLeftWidth) + parseFloat(ftCs.borderRightWidth) + parseFloat(ftCs.paddingLeft) + parseFloat(ftCs.paddingRight);
   fromTo.style.minWidth = (fromToResW + ftExtra) + 'px';
   syncRubWidth();
-  if (orderNum) orderNum.style.minWidth = orderResW + 'px';
-  if (countNum) countNum.style.minWidth = countResW + 'px';
+  if (orderNum) orderNum.style.minWidth = (orderResW + (parseFloat(getComputedStyle(orderNum).paddingLeft) + parseFloat(getComputedStyle(orderNum).paddingRight))) + 'px';
+  if (countNum) countNum.style.minWidth = (countResW + (parseFloat(getComputedStyle(countNum).paddingLeft) + parseFloat(getComputedStyle(countNum).paddingRight))) + 'px';
   if (nameText) nameText.style.minWidth = (nameResW * 1.04 + 2) + 'px';
   else if (nameZone) nameZone.style.minWidth = nameResW + 'px';
   if (juzNum) juzNum.style.minWidth = juzResW + 'px';
@@ -28579,7 +28588,7 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
     fromToJuz: 1.2,  // from/to <-> the ج box
     juzRB: 1,        // the ج box <-> right bracket
     rbOrder: 0.6,    // right bracket <-> surah name
-    iconCount: 0.7,  // icon (and «عام»/«ختمة» under it) <-> the numbers' box
+    iconCount: 1.2,  // icon (and «عامة»/«ختمة» under it) <-> the numbers' box (its letters' ink reaches a little past its box)
     nameIcon: 0.7,   // the name's box <-> icon (the same both sides)
     countLB: 0.6,    // the numbers' box <-> left bracket
     lbHizb: 1,       // left bracket <-> the ح box
@@ -28679,8 +28688,11 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   nameGroup.style.fontSize = (baseFontPx.name * scale) + 'px'; nameGroup.style.fontWeight = String(bold);
   fromTo.style.minWidth = (fromToResW * (parseFloat(fromTo.style.fontSize) / baseFontPx.fromTo) + ftExtra) + 'px';
   syncRubWidth();
-  if (orderNum) orderNum.style.minWidth = (orderResW * scale) + 'px';
-  if (countNum) countNum.style.minWidth = (countResW * scale) + 'px';
+  // (the numbers' own padding, a space from the line between them, on top)
+  const numPad = (el) => { const c = getComputedStyle(el); return (parseFloat(c.paddingLeft) + parseFloat(c.paddingRight)) / (parseFloat(c.fontSize) || 1); };
+  const npO = orderNum ? numPad(orderNum) : 0, npC = countNum ? numPad(countNum) : 0;
+  if (orderNum) orderNum.style.minWidth = ((orderResW + npO * baseFontPx.name) * scale) + 'px';
+  if (countNum) countNum.style.minWidth = ((countResW + npC * baseFontPx.name) * scale) + 'px';
   if (nameText) nameText.style.minWidth = ((nameResW * 1.04 + 2) * scale) + 'px';
   else if (nameZone) nameZone.style.minWidth = (nameResW * scale) + 'px';
   if (juzNum) juzNum.style.minWidth = (juzResW * scale) + 'px';
@@ -28710,7 +28722,12 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
     if (nameZone && numsBox) {
       nameZone.style.minWidth = numsBox.style.minWidth = '';
       if (nameText) nameText.style.minWidth = (nameResW * (aamPx / baseFontPx.name) * 1.04 + 2) + 'px';
-      const w = Math.max(localRect(nameZone).width, localRect(numsBox).width) + aamPx * 0.8;
+      // the numbers' box: each half holds 3 digits and its space from the line
+      const half = (el) => { if (!el) return 0; const c = getComputedStyle(el); return measureDigitWidth(el) * 3 + parseFloat(c.paddingLeft) + parseFloat(c.paddingRight) + 2; };
+      const sepEl = numsBox.querySelector('.fbNumSep');
+      const nbCs = getComputedStyle(numsBox);
+      const needNums = 2 * Math.max(half(orderNum), half(countNum)) + (sepEl ? localRect(sepEl).width : 0) + parseFloat(nbCs.borderLeftWidth) + parseFloat(nbCs.borderRightWidth);
+      const w = Math.max(localRect(nameZone).width, localRect(numsBox).width, needNums) + aamPx * 0.8;
       nameZone.style.minWidth = numsBox.style.minWidth = w + 'px';
     }
     // the gaps a little wider than in portrait
