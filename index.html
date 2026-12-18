@@ -649,6 +649,11 @@ body.dark-mode .fbFromTo{color:#F6EFDC;border-color:var(--fbFrameC);}
 .fbNavArrow{display:none;}
 /* Spans the whole width of the letter + its number (ج٣ / جزء٣ ...): a shaft
    (::before) plus a solid head (::after) at the pointing end. */
+#floatingFrameBar .fbNavArrow{color:#C62828;}
+body.dark-mode #floatingFrameBar .fbNavArrow{color:#E06666;}
+#floatingFrameBar .fb-land .fbNavLabel{margin-left:.3em;}
+/* landscape: the ribbon starts 2mm below its box's top */
+#floatingFrameBar .fb-land .bookmarkBtn::before{top:calc(2mm - 1.5px);}
 #floatingFrameBar .fbNavArrow{display:block;position:relative;align-self:stretch;margin:0 .08em .06em;height:0.46em;pointer-events:none;flex-shrink:0;}
 #floatingFrameBar .fbNavArrow::before{content:'';position:absolute;top:50%;height:var(--shaft,0.21em);transform:translateY(-50%);background:currentColor;border-radius:0;}
 #floatingFrameBar .fbNavArrow::after{content:'';position:absolute;top:0;bottom:0;width:0.42em;background:currentColor;}
@@ -28075,7 +28080,7 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
     '<div class="fbCircleSlot"><div class="side-slot">' + nAr + '</div></div>' +
     '<div class="fbMiddle">' +
       '<div class="fbFromTo">' + fromToHTML + '</div>' +
-      '<span class="fbJuz' + (sid > 1 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid > 1 ? sid - 1 : '') + '" aria-label="بداية السورة السابقة"><span class="fbNavArrow fbNavArrow-r" aria-hidden="true"></span><span class="fbNavRow">' + juzLabel + '<span class="frame-num fbNum-juz">' + toArabicDigits(content.juz) + '</span></span></span>' +
+      '<span class="fbJuz' + (sid > 1 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid > 1 ? sid - 1 : '') + '" aria-label="بداية السورة السابقة"><span class="fbNavArrow fbNavArrow-r" aria-hidden="true"></span><span class="fbNavRow"><span class="fbNavLabel">' + juzLabel + '</span><span class="frame-num fbNum-juz">' + toArabicDigits(content.juz) + '</span></span></span>' +
       '<span class="fbNameGroup ' + surahClass + '" data-surah="' + (sid || '') + '">' +
         '<span class="surah-bracket">[</span>' +
         '<span class="fbNameZone" role="button" aria-label="استماع السورة"><span class="fbNameText">' + escapeHtml(name) + '</span></span>' +
@@ -28088,7 +28093,7 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
         '</span>' +
         '<span class="surah-bracket">]</span>' +
       '</span>' +
-      '<span class="fbHizb' + (sid && sid < 114 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid && sid < 114 ? sid + 1 : '') + '" aria-label="بداية السورة اللاحقة"><span class="fbNavArrow fbNavArrow-l" aria-hidden="true"></span><span class="fbNavRow">' + hizbLabel + '<span class="frame-num fbNum-hizb">' + toArabicDigits(content.hizb) + '</span></span></span>' +
+      '<span class="fbHizb' + (sid && sid < 114 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid && sid < 114 ? sid + 1 : '') + '" aria-label="بداية السورة اللاحقة"><span class="fbNavArrow fbNavArrow-l" aria-hidden="true"></span><span class="fbNavRow"><span class="fbNavLabel">' + hizbLabel + '</span><span class="frame-num fbNum-hizb">' + toArabicDigits(content.hizb) + '</span></span></span>' +
       // the quarter: the same mark as at a quarter's start in the text
       '<span class="fbRub" data-q="' + (content.rubIndex || (content.hizb && content.rub ? (content.hizb - 1) * 4 + content.rub : 1)) + '"><span class="fbRubMark">' + rubMarkSvg(content.rubIndex || (content.hizb && content.rub ? (content.hizb - 1) * 4 + content.rub : 1)) + '</span></span>' +
     '</div>' +
@@ -28430,6 +28435,19 @@ function syncAamMark() {
   host.style.setProperty('--aamMark', '"ع' + 'ـ'.repeat(best) + 'امة"');
   aamMarkFor = key;
 }
+// the portrait bar's scale, kept for landscape (which shows everything at
+// its portrait size); remembered across launches, for opening in landscape
+let portraitBarScaleMem = null;
+function rememberPortraitBarScale(sc) {
+  if (!(sc > 0)) return;
+  portraitBarScaleMem = sc;
+  try { store.set('fb-pscale', String(Math.round(sc * 1000) / 1000)); } catch (e) {}
+}
+function portraitBarScale() {
+  if (portraitBarScaleMem) return portraitBarScaleMem;
+  const v = parseFloat(store.get('fb-pscale'));
+  return v > 0 ? v : 1;
+}
 function fitFloatingFrameBar(bar, scaleMul, depth) {
   scaleMul = scaleMul || 1; depth = depth || 0;
   if (!depth) { try { syncAamMark(); } catch (e) { /* keep the default */ } }
@@ -28466,6 +28484,8 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   // measurement below starts from the CSS base sizes rather than whatever
   // scale/width the previously-shown page happened to need.
   [fromTo, juz, hizb, rub, nameGroup].forEach((el) => { el.style.fontSize = ''; el.style.fontWeight = ''; });
+  [juzNum, hizbNum, orderNum, countNum, nameText].forEach((el) => { if (el) el.style.fontSize = ''; });
+  [nameGroup.querySelector('.fbNums'), juz, hizb].forEach((el) => { if (el) el.style.minWidth = ''; });
   [fromTo, orderNum, countNum, nameZone, nameText, juzNum, hizbNum, rubNum].forEach((el) => { if (el) el.style.minWidth = ''; });
   bookmarkSlot.style.right = ''; circleSlot.style.left = '';
   // On a narrow screen (a phone set to a larger "display size"/screen zoom
@@ -28640,7 +28660,14 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   // or a generous absolute ceiling, so a very wide/short bar can't blow the
   // two-line from/to block past the bar's top/bottom edges.
   scale = Math.max(0.3, Math.min(scale, maxScaleVertical, 2.2)); // floor low enough that everything still fits on a very narrow screen
-  scale = Math.max(0.3, scale * scaleMul); // < 1 only on a re-run that makes room to centre the surah brackets (see below)
+  // Landscape: everything at its portrait size (the scale the portrait bar
+  // last used, remembered), the extra width going to wider boxes and gaps
+  // (see below) rather than to bigger type
+  barEl.classList.toggle('fb-land', !!landscapeMode);
+  if (landscapeMode) scale = portraitBarScale();
+  else if (scaleMul === 1) rememberPortraitBarScale(scale);
+  scale = Math.max(0.3, scale * scaleMul);
+  barEl.dataset.navFont = String(baseFontPx.juz * scale);   // the ج / ح arrows keep their portrait size // < 1 only on a re-run that makes room to centre the surah brackets (see below)
 
   const bold = 800; // round-3: always the heaviest available weight, not just once there's room to spare
   // the two page numbers fill the box's height, two lines one above the other
@@ -28660,6 +28687,35 @@ function fitFloatingFrameBar(bar, scaleMul, depth) {
   if (hizbNum) hizbNum.style.minWidth = (hizbResW * scale) + 'px';
   if (rubNum) rubNum.style.minWidth = (rubResW * scale) + 'px';
   applyGaps(scale); // reapply every gap (and the two outer margins) at the final solved scale
+  if (landscapeMode) {
+    // the type of «عامة» and of the page number, as in portrait
+    const aamPx = baseFontPx.name * scale;
+    const pageNumEl = circleSlot.querySelector('.side-slot');
+    const pagePx = (pageNumEl ? parseFloat(getComputedStyle(pageNumEl).fontSize) : 19) * (parseFloat(circleSlot.style.zoom) || 1);
+    // جزء / حزب in «عامة»'s size, a space, the number in the page number's size;
+    // the two boxes as wide as each other
+    [juz, hizb].forEach((el) => {
+      el.style.fontSize = aamPx + 'px';
+      const num = el.querySelector('.frame-num');
+      if (num) { num.style.fontSize = pagePx + 'px'; num.style.minWidth = (measureDigitWidth(num) * 2 + 1) + 'px'; }
+      el.style.minWidth = '';
+    });
+    const jw = Math.max(localRect(juz).width, localRect(hizb).width);
+    juz.style.minWidth = hizb.style.minWidth = jw + 'px';
+    // the surah's name in «عامة»'s size, its two numbers in the page number's;
+    // the name's box and the numbers' box broad and as wide as each other
+    if (nameText) nameText.style.fontSize = aamPx + 'px';
+    [orderNum, countNum].forEach((el) => { if (el) { el.style.fontSize = pagePx + 'px'; el.style.minWidth = (measureDigitWidth(el) * 3 + 1) + 'px'; } });
+    const numsBox = nameGroup.querySelector('.fbNums');
+    if (nameZone && numsBox) {
+      nameZone.style.minWidth = numsBox.style.minWidth = '';
+      if (nameText) nameText.style.minWidth = (nameResW * (aamPx / baseFontPx.name) * 1.04 + 2) + 'px';
+      const w = Math.max(localRect(nameZone).width, localRect(numsBox).width) + aamPx * 0.8;
+      nameZone.style.minWidth = numsBox.style.minWidth = w + 'px';
+    }
+    // the gaps a little wider than in portrait
+    applyGaps(scale * 1.3);
+  }
 
   // scale is clamped to 1.35, so on a bar wide enough that even the max
   // scale doesn't consume all of it (typically landscape, which is much
@@ -28742,7 +28798,8 @@ function placeNavArrows(bar) {
   const circleSlot = bar.querySelector('.fbCircleSlot');
   if (!juz || !hizb || brs.length < 2 || !circleSlot) return;
   const boxH = localRect(circleSlot).height;
-  const fpx = parseFloat(getComputedStyle(juz).fontSize) || 16;
+  const fbEl = bar.classList && bar.classList.contains('frame-bar') ? bar : bar.querySelector('.frame-bar');
+  const fpx = parseFloat(fbEl && fbEl.dataset.navFont) || parseFloat(getComputedStyle(juz).fontSize) || 16;
   const head = Math.round(fpx * 0.5);          // arrow zone height (its head)
   const gap = 2;                                // arrow <-> box top
   const shaft = 3;                              // as thick as the brackets
@@ -28786,10 +28843,16 @@ function placeNavArrows(bar) {
     if (!a) return;
     a.style.cssText = 'position:absolute;margin:0;height:' + head + 'px;top:' + (-(head + gap) - 1.5) + 'px;left:' + left + 'px;right:' + right + 'px;--shaft:' + shaft + 'px;';
   };
-  // ج (right of the right bracket): from the bracket's top corner rightwards
-  set(aJ, -Math.max(0, rJ.left - rRB.right) + sep, -1.5);
-  // ح (left of the left bracket): from the bracket's top corner leftwards
-  set(aH, -1.5, -Math.max(0, rLB.left - rH.right) + sep);
+  if (landscapeMode) {
+    // landscape: each arrow along its own box
+    set(aJ, 0, 0);
+    set(aH, 0, 0);
+  } else {
+    // ج (right of the right bracket): from the bracket's top corner rightwards
+    set(aJ, -Math.max(0, rJ.left - rRB.right) + sep, -1.5);
+    // ح (left of the left bracket): from the bracket's top corner leftwards
+    set(aH, -1.5, -Math.max(0, rLB.left - rH.right) + sep);
+  }
 }
 
 document.getElementById('floatingFrameBar').addEventListener('click', (e) => {
