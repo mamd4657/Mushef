@@ -29649,7 +29649,7 @@ function initFreeSwipe() {
     if (freeSwipeAxis === 'd') {
       // further on, the stroke as a whole may prove straight: it becomes
       // the scroll or page turn it was meant to be
-      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy) : null;
+      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy, true) : null;
       if (g === 'x' || g === 'y') {
         diagEnd(false);
         freeSwipeAxis = g;
@@ -29676,7 +29676,7 @@ function initFreeSwipe() {
     if (freeSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
       const pe = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-      const whole = gestureKind(pe.x - freeTouchStartX, pe.y - freeTouchStartY);
+      const whole = gestureKind(pe.x - freeTouchStartX, pe.y - freeTouchStartY, true);
       const valid = !whole || whole === kind;   // the whole stroke must slant the same way
       diagEnd(valid);
       if (!valid) {
@@ -29697,7 +29697,7 @@ function initFreeSwipe() {
       // scrolling on by hand (finger up) does not stop it; back (finger down) holds it a second
       const pe = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
       if (was) scheduleFreeAutoScrollResume(pe.y - freeTouchStartY > 0 ? 1150 : 150);
-    } else if (freeSwipeAxis === null) {
+    } else if (freeSwipeAxis === null && !movedBeforeLift(e, freeTouchStartX, freeTouchStartY)) {
       // a plain tap: never starts or stops the auto-scroll (see handleTextTap)
       handleTextTap(freeTouchStartTarget);
     }
@@ -30728,25 +30728,37 @@ function wbwArmGroup() {
 }
 
 // ---- the finger's gestures on the text (both layouts) ----
-// The direction of the first 30px of movement decides, by its angle
-// (0 = toward the right, 90 = up):
-//   within 10° of horizontal (0 / 180), a band of 20°  -> turning the page
-//   within 10° of vertical (90 / 270), a band of 20°   -> scrolling by hand
-//   anything between, upward (10°-80°, 100°-170°)    -> 'up': starts / stops the auto-scroll
-//   anything between, downward (190°-260°, 280°-350°) -> 'down': reads a word
+// Decided by the angle of the stroke's movement, measured from where the
+// finger came down (0 = toward the right, 90 = up), once it has gone 30px
+// (at the very start the finger's contact rolls sideways a little):
+//   close to straight (up to 12° off horizontal / vertical) -> page turn / hand scroll
+//   clearly slanting (25° or more off both)                 -> 'up': starts / stops the
+//                                                              auto-scroll, 'down': reads a word
+//   in between (12°-25°): not clear yet - wait for more movement; if it is
+//   still in between after 70px, it counts as straight. A straight stroke
+//   that leans a little must never start the auto-scroll or read a word:
+//   that mistake is worse than having to slant a stroke a bit more.
 // Nothing moves natively (touch-action: pinch-zoom), so the browser never
 // starts scrolling before the angle is known.
-const GESTURE_BAND = 10;
-function gestureKind(dx, dy) {
-  // (judged over 30px: at the very start a finger's contact rolls sideways a
-  // little, which made straight strokes look slanted)
-  if (Math.hypot(dx, dy) < 30) return null;
-  let a = Math.atan2(-dy, dx) * 180 / Math.PI;
-  if (a < 0) a += 360;
-  const off = (t) => Math.abs(a - t);
-  if (off(0) <= GESTURE_BAND || off(180) <= GESTURE_BAND || off(360) <= GESTURE_BAND) return 'x';
-  if (off(90) <= GESTURE_BAND || off(270) <= GESTURE_BAND) return 'y';
-  return a < 180 ? 'up' : 'down';
+const GESTURE_STRAIGHT = 12, GESTURE_SLANT = 25;
+// final: the whole stroke, at the finger's lift (in between = straight)
+function gestureKind(dx, dy, final = false) {
+  const d = Math.hypot(dx, dy);
+  if (d < 30) return null;
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  const off = Math.atan2(Math.min(ax, ay), Math.max(ax, ay)) * 180 / Math.PI;   // degrees off the nearer axis
+  const straight = () => (ax >= ay ? 'x' : 'y');
+  if (off <= GESTURE_STRAIGHT) return straight();
+  if (off >= GESTURE_SLANT) return dy < 0 ? 'up' : 'down';
+  return final || d >= 70 ? straight() : null;
+}
+// a finger that moved more than a tap's wobble before lifting (a short
+// stroke not yet decided) is not a tap
+function movedBeforeLift(e, x0, y0) {
+  const t = e.changedTouches && e.changedTouches[0];
+  if (!t) return false;
+  const p = localPoint(t.clientX, t.clientY);
+  return Math.hypot(p.x - x0, p.y - y0) > 12;
 }
 // scrolling by hand: the coast after the finger lifts
 let dragMomentumRaf = null;
@@ -35634,7 +35646,7 @@ function initBoundSwipe() {
     if (boundSwipeAxis === 'd') {
       // further on, the stroke as a whole may prove straight: it becomes
       // the scroll or page turn it was meant to be
-      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy) : null;
+      const g = Math.hypot(dx, dy) >= 60 ? gestureKind(dx, dy, true) : null;
       if (g === 'x' || g === 'y') {
         diagEnd(false);
         boundSwipeAxis = g;
@@ -35667,7 +35679,7 @@ function initBoundSwipe() {
     if (boundSwipeAxis === 'd') {
       const kind = diagStroke && diagStroke.kind;
       const pe = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
-      const whole = pe ? gestureKind(pe.x - boundTouchStartX, pe.y - boundTouchStartY) : null;
+      const whole = pe ? gestureKind(pe.x - boundTouchStartX, pe.y - boundTouchStartY, true) : null;
       const valid = !whole || whole === kind;   // the whole stroke must slant the same way
       diagEnd(valid);
       if (!valid) {
@@ -35692,7 +35704,7 @@ function initBoundSwipe() {
       // scrolling on by hand (finger up) does not stop it; back (finger down) holds it a second
       const pe = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
       if (was) scheduleBoundAutoScrollResume(pe && pe.y - boundTouchStartY > 0 ? 1150 : 150);
-    } else if (boundSwipeAxis === null && !longPressFired) {
+    } else if (boundSwipeAxis === null && !longPressFired && !movedBeforeLift(e, boundTouchStartX, boundTouchStartY)) {
       // a plain tap: never starts or stops the auto-scroll (see handleTextTap)
       handleTextTap(touchStartTarget);
     }
