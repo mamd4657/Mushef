@@ -288,11 +288,12 @@
     ikhfa_izhar: () => 'إخفاء: أظهرتَ النون، والصواب إخفاؤها مع الغنة',
     ikhfa_short: () => 'إخفاء: الغنة قصيرة',
     iqlab_missed: () => 'إقلاب: تُقلب النون ميمًا مخفاة مع الغنة',
+    iqlab_shar: () => 'إقلاب: نطقتَ النون، والصواب قلبها ميمًا',
     idgham_missed: (k) => `إدغام: أظهرتَ النون، والصواب إدغامها في ${k.letter}`,
     idgham_ghunnah_short: () => 'إدغام بغنة: الغنة ناقصة',
     shadda_missing: (k) => `الشدة على ${k.letter} غير ظاهرة`,
     qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${k.letter}`,
-    letter: (k) => `نطقتَ ${k.heard} بدل ${k.want}`,
+    letter: (k) => `نطقتَ «${k.heard}» بدل «${k.want}»`,
     vowel: (k) => `الحركة: ${k.heard} بدل ${k.want}`,
     qalqala_missing: (k) => `لم تُقلقل «${k.letter}» عند الوقف، فخرجت كأنها «${k.heard}»`,
     stop_vowel: () => 'وقفتَ على هذه الكلمة بحركة، والصواب الوقف بالسكون',
@@ -373,7 +374,10 @@
         if (n === 0 && heard.slice(hs, he + 1).includes('ن')) add(u.word, 'ikhfa', 'khafi', u.golden, 0, 'ikhfa_izhar');
         else if (n && n < u.golden - 1) add(u.word, 'ikhfa', 'khafi', u.golden, n, 'ikhfa_short');
       } else if (u.kind === 'iqlab') {
-        if (!heard.slice(Math.max(0, hs - 1), he + 1).includes('۾')) add(u.word, 'iqlab', 'khafi', u.golden, 0, 'iqlab_missed');
+        // opts.shar (what is acceptable, not the refinements): only a nun
+        // said where it turns into a meem; its hidden (ikhfa) form isn't asked
+        const seg = heard.slice(Math.max(0, hs - 1), he + 1);
+        if (opts.shar ? (seg.includes('ن') && !/[م۾]/.test(seg)) : !seg.includes('۾')) add(u.word, 'iqlab', 'khafi', u.golden, 0, 'iqlab_missed');
       } else if (strict && u.kind === 'idgham_ghunnah' && (u.char === 'ي' || u.char === 'و') && ref.phonemes[u.s - 1] === 'َ' &&
                  ref.spans[u.word] && ref.spans[u.word][0] <= u.s && u.e <= ref.spans[u.word][1]) {
         // a ي / و after a fatha inside one word («غَيْرْ» stopped on) is madd al-lin,
@@ -407,6 +411,13 @@
       pos = i1; span = [j1, j2];
       if (strict ? (i1 < 1 && (tag === 'delete' || (tag === 'replace' && !HARAKAT.has(exp)))) : i1 < ONSET) continue;
       const eCore = stripLen(exp), gCore = stripLen(got);
+      // opts.shar: a madd letter dropped altogether («قَالَ» read «قَلَ») is a
+      // letter missing, though its length is not judged
+      if (opts.shar && (tag === 'delete' || tag === 'replace') && exp.length >= 2 && subset(exp, LONG) && !/[اۥۦ]/.test(heard.slice(Math.max(0, j1 - 1), j2 + 1)) &&
+          !(ref.ends || []).some((e) => ref.spans[e] && ref.spans[e][1] === i2)) {
+        if (!unsure(j1, j2, jaliThr)) notes[w].push({ rule: 'madd_letter', severity: 'jali', expected: exp, heard: got, pos: i1, msg: 'سقط حرف المد' });
+        continue;
+      }
       if (eCore === gCore) continue;
       if (unsure(j1, j2, jaliThr)) continue;
       if (strict && tag === 'insert' && got.length === 1 && HARAKAT.has(got) && i1 > 0 &&
@@ -588,61 +599,47 @@
   const api = { logMel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WhisperMel = api;
 })(typeof self !== 'undefined' ? self : this);
-// ---- مصحّح التلاوة (تجريبي): the recitation trainer ----
-// The reader picks a surah (الفاتحة or الإخلاص in this trial), a level
-// (التأسيسي: clear mistakes only - a wrong letter or vowel, a dropped or
-// added sound, a skipped word; المتوسط: also madd, ghunnah, ikhfa, iqlab,
-// idgham, shadda, qalqalah), reads an ayah into the microphone, and gets the
-// words read wrongly underlined in red, with a warning tone. Tapping such a
-// word shows what was heard and plays the word in al-Husary's voice (the
-// app's own قراءة الكلمات timings).
-// Listening is done on the phone itself by HisnLabs Tajweed v2 (Apache-2.0,
-// 26 MB, downloaded once from this site (model/) and kept for offline use) run with
-// onnxruntime-web; its remarks come from TajweedEngine (tajweed-engine part
-// below) checked against precomputed Hafs references (tajweed-data.json).
+// ---- تصحيح القراءة: the reading checked as it is read, on the page itself ----
+// Switched on and off by a long press on the bookmark's box in the gold bar.
+// The reader taps the ayah he starts from and reads on in the mushaf; the
+// phone listens (the model runs on the phone itself), cuts the reading at
+// its pauses, finds which words each stretch was, and underlines in red the
+// words read wrongly. Only what makes a reading acceptable is judged: the
+// letters (a wrong, dropped or added letter, a skipped word), the vowels,
+// sukun and shadda, idgham and iqlab. Madd lengths, ghunnah, ikhfa,
+// qalqalah and tafkhim are left out. A tap on a red word shows what was
+// wrong; each further tap on it (while that box shows) plays the word in
+// the chosen reciter's voice; the back button closes the box.
+// References for every ayah come from tajweed/NNN.json (one per surah, made
+// with quran-transcript, MIT): the ayah read through, and each word as read
+// first after a pause, last before one, and alone, from which any stretch
+// of an ayah is put together (checked equal to quran-transcript's own
+// output on 3,387 random stretches).
 (function () {
   'use strict';
   const ORT_VER = '1.20.1';
-  // two copies of the runtime and of the model, tried in turn
   const ORT_BASES = ['https://cdn.jsdelivr.net/npm/onnxruntime-web@' + ORT_VER + '/dist/',
     'https://unpkg.com/onnxruntime-web@' + ORT_VER + '/dist/'];
-  // HisnLabs' own int8 file uses ConvInteger with int8 weights, which
-  // onnxruntime cannot run; model/ holds the same model with those layers
-  // turned into ordinary Conv (tools/convert_model.py, built by the
-  // convert-model workflow), served from this site.
-  // the same model with the tafkhim / tarqiq head added as a second output
-  // (tools/sifat_head.py, built by the sifat-head workflow)
   const MODEL_URLS = ['model/tajweed-v2-sifat.onnx'];
   const PHONEMES = ['ء', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ك', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ا', 'ۦ', 'ۥ', 'َ', 'ُ', 'ِ', '۪', 'ـ', 'ٲ', 'ڇ', 'ں', '۾', 'ۜ', 'ؙ'];
   const LEAD = Math.round(16000 * 0.4);
-  const SURAHS = [[1, 'الفاتحة'], [112, 'الإخلاص']];
-  const LEVELS = [['basic', 'المستوى التأسيسي'], ['mid', 'المستوى المتوسط']];
-  // the advisory notice the model's licence asks for (the teacher model it
-  // was distilled from is under the Quran Muaalem Licence): shown before the
-  // first use and always at the foot of the trainer
   const NOTICE = 'هذا المعلّم القرآني نموذج ذكاء اصطناعي قد يخطئ؛ فهو للإعانة فقط ولا يُعتمد عليه، وليس بديلاً عن معلّمٍ مُتقِنٍ مُجاز؛ لأنّ القرآن لا يُؤخذ إلا بالمشافهة.';
   const A = (n) => String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
+  const E = () => window.TajweedEngine;
+  const SNAME = (s) => (typeof SURAH_NAMES !== 'undefined' && SURAH_NAMES[s]) || ('سورة ' + A(s));
 
-  let data = null, session = null, ortReady = null;
-  let surah = 1, ayahIdx = 0;
-  let level = 'basic';
-  try { if (typeof store !== 'undefined' && store.get('tj-level')) level = store.get('tj-level'); } catch (e) { /* ignore */ }
-  const results = {};      // 's:a' -> [{index, notes:[...] }]
-  const tempo = [];         // natural madds heard this session
-  let rec = null;           // { stream, recorder, chunks, t0, timer }
-  let busy = false;
-  let starting = false;     // between the tap on «اقرأ الآية» and the microphone opening
-  let box = null;
+  let on = false;
+  let session = null, ortReady = null;
+  const surahData = {};          // surah -> Promise of its ayat
+  let ptr = null;                // where the reading goes on: { s, a (ayah no.), w (word index) }
+  let lastForced = false;        // the stretch before was cut (too long), not ended by a pause
+  const errors = new Map();      // 's:a:u' -> { s, a, u, notes, heard }
+  let mic = null;                // { stream, ctx, src, proc }
+  const queue = [];
+  let working = false;
+  let pill = null, box = null, boxKey = null;
 
-  function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
-  function say(t, err) { const s = box && box.querySelector('.tjStatus'); if (s) { s.textContent = t || ''; s.classList.toggle('err', !!err); } }
-
-  // says which step failed and the browser's own reason, so a screenshot is enough to diagnose
-  function modelErr(e) {
-    const st = e && e.tjStage;
-    const what = st === 'ort' ? 'تعذّر تحميل محرّك التشغيل.' : st === 'model' ? 'تعذّر تنزيل نموذج الاستماع.' : st === 'session' ? 'نُزّل النموذج لكن تعذّر تشغيله على هذا الجهاز.' : 'تعذّر تجهيز نموذج الاستماع.';
-    return what + ' (السبب: ' + ((e && e.message) || e) + ')';
-  }
+  // ---------------- the model ----------------
   function loadScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement('script');
@@ -668,36 +665,23 @@
   function ensureModel() {
     if (ortReady) return ortReady;
     ortReady = (async () => {
-      say('جارٍ تجهيز المصحّح…');
-      const fail = (stage, errs) => { const e = new Error(stage + ': ' + errs.map((x) => (x && x.message) || String(x)).join(' | ')); e.tjStage = stage; return e; };
-      let base = null; const errs = [];
-      for (const b of ORT_BASES) {
-        try { if (!window.ort) await loadScript(b + 'ort.min.js'); base = b; break; } catch (e) { errs.push(e); }
-      }
-      if (!base || !window.ort) throw fail('ort', errs);
+      let base = null;
+      for (const b of ORT_BASES) { try { if (!window.ort) await loadScript(b + 'ort.min.js'); base = b; break; } catch (e) { /* next */ } }
+      if (!base || !window.ort) throw new Error('تعذّر تحميل محرّك التشغيل');
       ort.env.wasm.wasmPaths = base;
       ort.env.wasm.numThreads = 1;
-      let bytes = null; const errs2 = [];
+      let bytes = null;
       for (const u of MODEL_URLS) {
-        try { bytes = await fetchWithProgress(u, (p) => say('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٦ ميغابايت): ' + A(Math.round(p * 100)) + '٪')); break; } catch (e) { errs2.push(e); }
+        try { bytes = await fetchWithProgress(u, (p) => status('تحميل نموذج الاستماع (مرة واحدة، نحو ٢٦ ميغابايت): ' + A(Math.round(p * 100)) + '٪')); break; } catch (e) { /* next */ }
       }
-      if (!bytes) throw fail('model', errs2);
-      say('جارٍ تشغيل النموذج…');
-      try { session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] }); } catch (e) { throw fail('session', [e]); }
-      say('');
+      if (!bytes) throw new Error('تعذّر تنزيل نموذج الاستماع');
+      session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
       return session;
     })();
     ortReady.catch(() => { ortReady = null; });
     return ortReady;
   }
-  async function ensureData() {
-    if (data) return data;
-    const r = await fetch('tajweed-data.json');
-    data = await r.json();
-    return data;
-  }
-
-  // ---- hearing: audio (16 kHz mono) -> phonetic script, per-symbol confidence and time ----
+  // audio (16 kHz mono) -> the phonetic script heard, with each symbol's confidence and time
   async function hear(audio) {
     const x = new Float32Array(audio.length + 2 * LEAD);
     x.set(audio, LEAD);
@@ -705,261 +689,443 @@
     const frames = Math.min(3000, Math.floor(mel.frames / 2) * 2);
     const m = new Float32Array(80 * frames);
     for (let r = 0; r < 80; r++) m.set(mel.data.subarray(r * mel.frames, r * mel.frames + frames), r * frames);
-    const feeds = {
+    const outMap = await session.run({
       mel: new ort.Tensor('float32', m, [1, 80, frames]),
       riwaya: new ort.Tensor('int64', BigInt64Array.from([0n]), [1]),
-    };
-    const outMap = await session.run(feeds);
+    });
     const lp = outMap.logprobs || outMap[Object.keys(outMap)[0]];
     const T = lp.dims[1], V = lp.dims[2], d = lp.data;
     const step = x.length / 16000 / T;
-    let out = '', probs = [], times = [], fr = [], prev = 0, last = -1;
+    let out = '', probs = [], times = [], prev = 0, last = -1;
     for (let t = 0; t < T; t++) {
       let bi = 0, bv = -Infinity;
       for (let v = 0; v < V; v++) { const z = d[t * V + v]; if (z > bv) { bv = z; bi = v; } }
       if (bi !== 0) last = t;
-      if (bi !== prev && bi !== 0) {
-        out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000); fr.push(t);
-      }
+      if (bi !== prev && bi !== 0) { out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000); }
       prev = bi;
     }
     times.push(last >= 0 ? (last + 1) * step - LEAD / 16000 : 0);
-    const tf = outMap.tafkheem && outMap.tafkheem.dims[1] === T ? outMap.tafkheem.data : null;
-    return { heard: out, probs, times, frames: fr, tf };
+    return { heard: out, probs, times };
   }
 
-  // ---- the microphone ----
-  async function startRec() {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
-    const recorder = new MediaRecorder(stream);
-    const chunks = [];
-    recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    recorder.start();
-    const r = { stream, recorder, chunks, t0: Date.now(), timer: 0 };
-    r.timer = setInterval(() => {
-      if (rec !== r) { clearInterval(r.timer); return; }
-      const s = Math.floor((Date.now() - r.t0) / 1000);
-      say('تسجيل… ' + A(s) + ' ث — اقرأ الآية ثم اضغط «انتهيت»');
-      if (s >= 30) onRec();
-    }, 250);
-    rec = r;
-  }
-  function stopRec() {
-    return new Promise((resolve) => {
-      if (!rec) { resolve(null); return; }
-      const r = rec; rec = null;
-      clearInterval(r.timer);
-      r.recorder.onstop = async () => {
-        r.stream.getTracks().forEach((t) => t.stop());
-        try {
-          const blob = new Blob(r.chunks, { type: r.recorder.mimeType || 'audio/webm' });
-          const buf = await blob.arrayBuffer();
-          const ac = new (window.AudioContext || window.webkitAudioContext)();
-          const decoded = await ac.decodeAudioData(buf);
-          try { ac.close(); } catch (e) { /* ignore */ }
-          const len = Math.ceil(decoded.duration * 16000);
-          const off = new OfflineAudioContext(1, Math.max(1, len), 16000);
-          const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
-          const out = await off.startRendering();
-          resolve(out.getChannelData(0).slice());
-        } catch (e) { resolve(null); }
-      };
-      setTimeout(() => resolve(null), 8000);  // if the phone never reports the end of the recording
-      try { r.recorder.stop(); } catch (e) { resolve(null); }
-    });
-  }
-
-  function beep() {
-    try {
-      const ac = new (window.AudioContext || window.webkitAudioContext)();
-      const o = ac.createOscillator(), g = ac.createGain();
-      o.type = 'sine'; o.frequency.value = 520;
-      g.gain.setValueAtTime(0.0001, ac.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.35, ac.currentTime + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 0.35);
-      o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.4);
-      setTimeout(() => { try { ac.close(); } catch (e) { /* ignore */ } }, 600);
-    } catch (e) { /* ignore */ }
-  }
-
-  // ---- what is shown for the chosen level ----
-  function shownNotes(notes) {
-    return level === 'basic' ? notes.filter((n) => n.severity === 'jali') : notes;
-  }
-  function wordNotes(key) {
-    const per = {};
-    (results[key] || []).forEach((w) => { (per[w.index] = per[w.index] || []).push(...w.notes); });
-    return per;
-  }
-
-  // ---- the panel ----
-  function render() {
-    try { renderInner(); } catch (e) { say('خطأ في العرض: ' + ((e && e.message) || e), true); }
-    const btn = box && box.querySelector('.tjRec');
-    if (btn) {
-      const key = data ? surah + ':' + data[surah][ayahIdx].a : '';
-      btn.textContent = starting ? 'جارٍ التجهيز…' : rec ? 'انتهيت' : (results[key] ? 'أعد قراءة الآية' : 'اقرأ الآية');
-      btn.classList.toggle('recording', !!rec);
-      btn.disabled = busy || starting;
+  // ---------------- the references ----------------
+  function loadSurah(s) {
+    if (!surahData[s]) {
+      surahData[s] = fetch('tajweed/' + String(s).padStart(3, '0') + '.json').then((r) => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
+      surahData[s].catch(() => { delete surahData[s]; });
     }
+    return surahData[s];
   }
-  function renderInner() {
-    if (!box || !data) return;
-    const ayat = data[surah];
-    const ay = ayat[ayahIdx];
-    const key = surah + ':' + ay.a;
-    box.querySelectorAll('.tjSurahBtn').forEach((b) => b.classList.toggle('on', +b.dataset.s === surah));
-    box.querySelectorAll('.tjLevelBtn').forEach((b) => b.classList.toggle('on', b.dataset.l === level));
-    const per = wordNotes(key);
-    const read = new Set((results[key] || []).map((w) => w.index));   // words the reader got to
-    const text = box.querySelector('.tjText');
-    text.innerHTML = '';
-    ay.w.forEach((w, i) => {
-      const s = el('span', 'tjWord', '');
-      s.textContent = w;
-      s.dataset.i = i;
-      const ns = shownNotes(per[i] || []);
-      if (results[key] && read.has(i)) s.classList.add(ns.length ? 'bad' : 'good');
-      text.appendChild(s);
-      text.appendChild(document.createTextNode(' '));
-    });
-    text.appendChild(el('span', 'tjNum', '(' + A(ay.a) + ')'));
-    box.querySelector('.tjAyahLabel').textContent = 'سورة ' + SURAHS.find((x) => x[0] === surah)[1] + ' — الآية ' + A(ay.a) + ' من ' + A(ayat.length);
-    box.querySelector('.tjPrev').disabled = ayahIdx === 0;
-    box.querySelector('.tjNext').disabled = ayahIdx === ayat.length - 1;
-    const sum = box.querySelector('.tjSummary');
-    if (results[key]) {
-      const bad = Object.keys(per).filter((i) => shownNotes(per[i]).length).length;
-      sum.textContent = bad ? ('كلمات تحتاج مراجعة: ' + A(bad) + ' — اضغط على الكلمة الحمراء لترى الملاحظة وتسمع لفظها') : 'أحسنت، لم يُلحظ خطأ في هذه الآية';
-      sum.className = 'tjSummary ' + (bad ? 'bad' : 'good');
-    } else { sum.textContent = ''; sum.className = 'tjSummary'; }
-    box.querySelector('.tjNote').innerHTML = '';
+  // words [a, b) of an ayah, put together from its pieces
+  function packed(Ay, a, b) {
+    const n = Ay.w.length, F = Ay.F;
+    if (a === 0 && b === n) return F;
+    if (b - a === 1) { const e = Ay.E[a]; return { ph: e.ph, sp: e.sp, u: e.u.map((x) => [x[0], x[1], x[2], 0].concat(x.slice(4))) }; }
+    const sa = Ay.S[a], tb = Ay.T[b - 1];
+    const m0 = F.sp[a + 1][0], m1 = F.sp[b - 1][0];
+    const la = sa.ph.length, mid = F.ph.slice(m0, m1), me = la + mid.length;
+    const ph = sa.ph + mid + tb.ph;
+    const sp = [[0, la]].concat(F.sp.slice(a + 1, b - 1).map(([x, y]) => [x - m0 + la, y - m0 + la]), [[me, me + tb.ph.length]]);
+    const W = b - a;
+    const mp = (p) => (p < m0 ? Math.max(0, la - (m0 - p)) : p <= m1 ? la + p - m0 : Math.min(ph.length, me + p - m1));
+    const u = sa.u.map((x) => [x[0], x[1], x[2], 0].concat(x.slice(4)));
+    const lastEnd = b === n ? F.ph.length : F.sp[b - 1][1] - m1;
+    for (const x of F.u) {
+      const s = x[0], e = x[1], w = x[3];
+      if ((e <= m0 && w === a) || (s >= m1 && w === b - 1)) continue;
+      if (e <= m0 && w < a) continue;
+      if (s >= m1 && w > b - 1) continue;
+      if ((w < a || w > b - 1) && !(s < m1 && e > m0)) continue;
+      if (e <= m0 && w !== a) continue;
+      if (s >= m1 + lastEnd) continue;
+      const ns = mp(s), ne = mp(e);
+      if (ne <= ns) continue;
+      u.push([ns, ne, x[2], Math.min(Math.max(w - a, 0), W - 1)].concat(x.slice(4)));
+    }
+    tb.u.forEach((x) => u.push([x[0] + me, x[1] + me, x[2], W - 1].concat(x.slice(4))));
+    u.sort((p, q) => (p[0] - q[0]) || (p[1] - q[1]));
+    return { ph, sp, u };
   }
-  // the model's symbols in plain letters, for showing what was heard
-  function readable(t) {
-    return (t || '').replace(/ۥ/g, 'و').replace(/ۦ/g, 'ي').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/[ڇـؙ۪ۜ]/g, '');
+  function refOf(Ay, a, b) {
+    const r = packed(Ay, a, b);
+    return { words: Ay.w.slice(a, b), phonemes: r.ph, spans: r.sp.map((x) => x.slice()),
+      units: r.u.map((u) => ({ s: u[0], e: u[1], kind: u[2], word: u[3], golden: u[4], allowed: u[5].slice(), rule: u[6], char: u[7] })), sf: [] };
   }
-  function showWord(i) {
-    const ay = data[surah][ayahIdx];
-    const key = surah + ':' + ay.a;
-    const ns = shownNotes(wordNotes(key)[i] || []);
-    const note = box.querySelector('.tjNote');
-    note.innerHTML = '';
-    const head = el('div', 'tjNoteWord'); head.textContent = ay.w[i]; note.appendChild(head);
-    const read = (results[key] || []).some((w) => w.index === i);
-    if (results[key] && !read) { /* outside the part read: not judged */ }
-    else if (ns.length) ns.forEach((n) => note.appendChild(el('div', 'tjNoteLine', '• ' + n.msg)));
-    else if (results[key]) note.appendChild(el('div', 'tjNoteLine ok', 'قُرئت صحيحة'));
-    const mine = (results[key] || []).filter((w) => w.index === i);
-    const heard = mine.map((w) => readable(w.heard)).filter(Boolean).join(' | ');
-    if (results[key] && read) note.appendChild(el('div', 'tjNoteHeard', 'سمعتُ: ' + (heard || '—')));
-    // for the trial: how heavy the model heard each ر / ل of the word
-    [].concat(...mine.map((w) => w.tk || [])).forEach((t) => note.appendChild(el('div', 'tjNoteHeard',
-      'تفخيم ' + t.name + ' كما سمعتُه: ' + A(Math.round(t.share * 100)) + '٪ (الصواب: ' + (t.want ? 'تفخيم' : 'ترقيق') + ')')));
-    const doubt = shownNotes([].concat(...mine.map((w) => w.doubt || [])));
-    doubt.forEach((n) => note.appendChild(el('div', 'tjNoteLine doubt', '• ' + n.msg + ' (غير متأكد)')));
-    // the word in al-Husary's voice (the app's قراءة الكلمات)
-    try {
-      if (typeof wbwPlayGroup === 'function') {
-        if (typeof wbwStop === 'function') wbwStop();
-        wbwToken++; wbwPending = [{ surah, ayah: ay.a, idx: i, range: null }];
-        wbwPlayGroup(wbwToken);
+  // the phonetic script of words [a, b) of an ayah, quickly (for choosing
+  // where a stretch ends: the ayah's own connected reading, the first word
+  // as after a pause)
+  function quickPh(Ay, a, b) {
+    if (b - a === 1) return Ay.E[a].ph;
+    const F = Ay.F, m0 = F.sp[a + 1][0], m1 = b === Ay.w.length ? F.ph.length : F.sp[b - 1][1];
+    return Ay.S[a].ph + F.ph.slice(m0, m1);
+  }
+
+  // edit distance of the heard script to every prefix of exp (one table)
+  function prefixCosts(exp, heard) {
+    const m = heard.length;
+    let row = new Int32Array(m + 1);
+    for (let j = 0; j <= m; j++) row[j] = j;
+    const out = new Int32Array(exp.length + 1);
+    out[0] = m;
+    for (let i = 1; i <= exp.length; i++) {
+      const nr = new Int32Array(m + 1); nr[0] = i;
+      const c = exp[i - 1];
+      for (let j = 1; j <= m; j++) {
+        const v = row[j - 1] + (heard[j - 1] === c ? 0 : 1);
+        const a = row[j] + 1, b = nr[j - 1] + 1;
+        nr[j] = v < a ? (v < b ? v : b) : (a < b ? a : b);
       }
+      row = nr; out[i] = row[m];
+    }
+    return out;
+  }
+  const sq = (t) => t.replace(/([اۥۦ])\1+/g, '$1');   // madd lengths don't count when choosing
+  const ISTIADHA = 'ءَعُوذُبِللَااهِمِنَششَيطَاانِررَجِۦۦم';
+
+  // Which words a stretch of reading was: it starts near where the last one
+  // ended (a few words back for a repeat, the ayah's start, the previous
+  // ayah's start, or a little ahead) and runs on over ayah ends.
+  async function placeStretch(heard) {
+    const h = sq(heard);
+    const s = ptr.s;
+    const ayat = await loadSurah(s);
+    const nA = ayat.length;
+    const starts = new Map();
+    const addStart = (a, w) => { if (a >= 1 && a <= nA && w >= 0 && w < ayat[a - 1].w.length) starts.set(a + ':' + w, [a, w]); };
+    for (let d = -3; d <= 2; d++) {
+      let a = ptr.a, w = ptr.w + d;
+      if (w < 0 && a > 1) { a -= 1; w = ayat[a - 1].w.length + w; }
+      if (a <= nA && w >= ayat[a - 1].w.length) { w -= ayat[a - 1].w.length; a += 1; }
+      addStart(a, w);
+    }
+    addStart(ptr.a, 0); addStart(ptr.a - 1, 0);
+    if (ptr.w >= ayat[Math.min(nA, ptr.a) - 1].w.length - 1) addStart(ptr.a + 1, 0);
+    let best = null;
+    const maxLen = Math.round(h.length * 1.7) + 12;
+    for (const [a0, w0] of starts.values()) {
+      // the words from here on, ayah by ayah, as one script (each ayah
+      // started as after a pause and read through); a prefix of it ending
+      // at a word's end stands for a stretch ending there
+      let exp = '';
+      const ends = [];   // [length of exp at the end of word, ayah, words read in it]
+      for (let a = a0, from = w0; a <= nA && exp.length < maxLen; a++, from = 0) {
+        const Ay = ayat[a - 1], n = Ay.w.length, F = Ay.F;
+        const base = exp.length;
+        const whole = quickPh(Ay, from, n);
+        const la = Ay.S[from] ? Ay.S[from].ph.length : whole.length;
+        for (let k = from + 1; k <= n; k++) {
+          const end = k === n ? whole.length : (k === from + 1 ? la : la + F.sp[k - 1][1] - F.sp[from + 1][0]);
+          ends.push([base + end, a, k]);
+        }
+        exp += whole;
+      }
+      const sx = sq(exp);
+      const cost = prefixCosts(sx, h);
+      for (const [len, ea, ek] of ends) {
+        const c = cost[Math.min(cost.length - 1, sq(exp.slice(0, len)).length)];
+        if (!best || c < best.c) best = { c, a0, w0, ea, ek };
+      }
+    }
+    if (!best) return null;
+    // the exact reading of the best few ends, the last word as stopped on
+    const exact = (a0, w0, ea, ek) => {
+      const parts = [];
+      for (let a = a0; a <= ea; a++) {
+        const Ay = ayat[a - 1];
+        const from = a === a0 ? w0 : 0, to = a === ea ? ek : Ay.w.length;
+        if (to > from) parts.push({ a, from, to, ref: refOf(Ay, from, to) });
+      }
+      return parts;
+    };
+    const candidates = [];
+    for (let dk = -1; dk <= 1; dk++) {
+      let ea = best.ea, ek = best.ek + dk;
+      if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = ayat[ea - 1].w.length; }
+      if (ek > ayat[ea - 1].w.length) { if (ea + 1 > nA) continue; ea += 1; ek = 1; }
+      if (ea === best.a0 && ek <= best.w0) continue;
+      const parts = exact(best.a0, best.w0, ea, ek);
+      const c = E().distance(sq(parts.map((p) => p.ref.phonemes).join('')), h);
+      candidates.push({ c, parts, ea, ek });
+    }
+    candidates.sort((p, q) => p.c - q.c);
+    const pick = candidates[0];
+    if (!pick) return null;
+    return { cost: pick.c / Math.max(1, h.length), parts: pick.parts, end: { a: pick.ea, k: pick.ek } };
+  }
+
+  // the remarks kept: what makes a reading acceptable
+  const KEEP = new Set(['letter', 'vowel', 'vowel_added', 'dropped', 'added', 'word', 'shadda', 'idgham', 'iqlab', 'madd_letter']);
+  function keepNote(n) {
+    if (n.rule === 'NormalMaddRule' && /محذوف/.test(n.msg)) { n.msg = 'سقط حرف المد'; return true; }
+    if (n.rule === 'iqlab') n.msg = 'إقلاب: نطقتَ النون، والصواب قلبها ميمًا';
+    return KEEP.has(n.rule);
+  }
+
+  async function judge(seg) {
+    const h = seg._h || await hear(seg.audio);
+    if (!h.heard || h.heard.length < 4) return;
+    const place = await placeStretch(h.heard);
+    if (!place || place.cost > 0.45) {
+      // the isti'adha, or the basmala before a surah: nothing to judge
+      const hq = sq(h.heard);
+      const fat = await loadSurah(1).catch(() => null);
+      const known = [ISTIADHA].concat(fat ? [fat[0].F.ph] : []);
+      if (known.some((k) => E().distance(sq(k), hq) <= Math.max(4, hq.length * 0.35))) { status(''); return; }
+      status('لم أتبيّن ما قرأتَ، تابع القراءة', true); return;
+    }
+    const eng = E();
+    const ref = eng.join(place.parts.map((p) => [p.ref, p.from]));
+    const res = eng.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, strict: true, shar: true });
+    const bd = eng.boundaries(ref.phonemes, h.heard);
+    // which ayah each word of the joined reading belongs to
+    const owner = [];
+    place.parts.forEach((p) => { for (let k = p.from; k < p.to; k++) owner.push([p.a, k]); });
+    res.forEach((w, k) => {
+      if (!owner[k]) return;
+      if (lastForced && k === 0) return;                         // the word cut off before
+      if (seg.forced && k === res.length - 1) return;            // the word cut off now
+      const [a, u] = owner[k];
+      const key = ptr.s + ':' + a + ':' + u;
+      const notes = w.notes.filter(keepNote);
+      if (notes.length) {
+        const sp = ref.spans[k] || [0, 0];
+        errors.set(key, { s: ptr.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
+      } else errors.delete(key);
+    });
+    // go on from the end (or from the cut-off word)
+    let { a, k } = place.end;
+    if (seg.forced && k > 1) k -= 1;
+    lastForced = !!seg.forced;
+    const ayat = await loadSurah(ptr.s);
+    if (k >= ayat[a - 1].w.length) {
+      if (a < ayat.length) { a += 1; k = 0; }
+      else if (ptr.s < 114) { ptr = { s: ptr.s + 1, a: 1, w: 0 }; paint(); status(''); return; }
+    }
+    ptr = { s: ptr.s, a, w: k };
+    paint();
+    status('');
+  }
+  async function work() {
+    if (working) return;
+    working = true;
+    try {
+      while (queue.length && on) {
+        const seg = queue.shift();
+        try { await ensureModel(); } catch (e) { status((e && e.message) || 'تعذّر تجهيز نموذج الاستماع', true); queue.length = 0; break; }
+        try { await judge(seg); } catch (e) { status('حدث خطأ أثناء التحليل: ' + ((e && e.message) || e), true); }
+      }
+    } finally { working = false; }
+  }
+
+  // ---------------- the microphone: stretches of reading between pauses ----------------
+  async function startMic() {
+    if (mic) return;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true } });
+    const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const rate = ctx.sampleRate;
+    const FR = Math.round(rate * 0.02);     // 20 ms frames
+    let floor = 0.004, cur = [], speech = 0, silent = 0, started = false, pre = [];
+    const frames = [];
+    let acc = new Float32Array(0);
+    proc.onaudioprocess = (ev) => {
+      const inp = ev.inputBuffer.getChannelData(0);
+      const all = new Float32Array(acc.length + inp.length); all.set(acc); all.set(inp, acc.length);
+      let o = 0;
+      for (; o + FR <= all.length; o += FR) {
+        const f = all.slice(o, o + FR);
+        let e = 0; for (let i = 0; i < FR; i++) e += f[i] * f[i];
+        const rms = Math.sqrt(e / FR);
+        const loud = rms > Math.max(0.012, floor * 3.2);
+        if (!loud) floor = floor * 0.97 + rms * 0.03; else floor = Math.min(floor * 1.002, 0.05);
+        if (!started) {
+          pre.push(f); if (pre.length > 15) pre.shift();     // 300 ms before the voice
+          speech = loud ? speech + 1 : 0;
+          if (speech >= 3) { started = true; cur = pre.slice(); pre = []; silent = 0; }
+        } else {
+          cur.push(f);
+          silent = loud ? 0 : silent + 1;
+          const len = cur.length * 0.02;
+          // a pause of 0.6 s ends the stretch; one over 24 s is cut at the next quiet moment (at 26 s anyway)
+          const cut = silent >= 30 || (len > 24 && !loud) || len > 26;
+          if (cut) {
+            const forced = silent < 30;
+            const keep = forced ? cur : cur.slice(0, cur.length - Math.max(0, silent - 10));
+            if (keep.length * 0.02 >= 0.5) {
+              const audio = new Float32Array(keep.length * FR);
+              keep.forEach((x, i) => audio.set(x, i * FR));
+              queue.push({ audio: rate === 16000 ? audio : resample(audio, rate), forced });
+              status('جارٍ التحقق…');
+              work();
+            }
+            started = false; cur = []; speech = 0; silent = 0;
+          }
+        }
+      }
+      acc = all.slice(o);
+      ev.outputBuffer.getChannelData(0).fill(0);
+    };
+    src.connect(proc); proc.connect(ctx.destination);
+    mic = { stream, ctx, src, proc };
+  }
+  function resample(x, rate) {
+    const n = Math.round(x.length * 16000 / rate), y = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const t = i * rate / 16000, k = Math.floor(t), f = t - k; y[i] = (x[k] || 0) * (1 - f) + (x[k + 1] || 0) * f; }
+    return y;
+  }
+  function stopMic() {
+    if (!mic) return;
+    try { mic.proc.disconnect(); mic.src.disconnect(); } catch (e) { /* ignore */ }
+    mic.stream.getTracks().forEach((t) => t.stop());
+    try { mic.ctx.close(); } catch (e) { /* ignore */ }
+    mic = null;
+  }
+
+  // ---------------- on the page: red lines under the words ----------------
+  // app word index -> the reference's word (they differ only where the app
+  // writes «يَآ ءَادَمُ» as two words)
+  function refIndexOf(Ay, appIdx) { return Ay && Ay.m ? Ay.m[appIdx] : appIdx; }
+  function appIndicesOf(Ay, u) {
+    if (!Ay || !Ay.m) return [u];
+    const out = []; Ay.m.forEach((v, i) => { if (v === u) out.push(i); }); return out;
+  }
+  const ayahRec = (s, a) => { const d = surahData[s]; return d && d.__v ? d.__v[a - 1] : null; };
+  function rememberLoaded(s) { loadSurah(s).then((v) => { surahData[s].__v = v; }); }
+  function paint() {
+    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+    const hl = new Highlight();
+    errors.forEach((er) => {
+      const Ay = ayahRec(er.s, er.a);
+      const want = new Set(appIndicesOf(Ay, er.u));
+      document.querySelectorAll('.ayah-seg[data-surah="' + er.s + '"][data-ayah="' + er.a + '"]').forEach((el) => {
+        if (el.closest('#swipeOverlay')) return;
+        const wo = parseInt(el.dataset.wo || '0', 10) || 0;
+        wbwTokensOf(el).forEach((tok, k) => { if (want.has(wo + k)) hl.add(wbwRangeOf(tok)); });
+      });
+    });
+    CSS.highlights.set('tj-err', hl);
+  }
+  let paintTimer = 0;
+
+  // ---------------- the box that says what was wrong ----------------
+  function readable(t) {
+    return (t || '').replace(/ۥ/g, 'و').replace(/ۦ/g, 'ي').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/[ڇـؙ۪ۜ]/g, '');
+  }
+  function closeBox(drop) {
+    if (!box) return;
+    box.remove(); box = null; boxKey = null;
+    if (drop) { try { dropBackLayer(boxLayer); } catch (e) { /* ignore */ } }
+  }
+  function boxLayer() { closeBox(false); }
+  function playWord(er, appIdx) {
+    try {
+      if (typeof wbwStop === 'function') wbwStop();
+      wbwToken++; wbwPending = [{ surah: er.s, ayah: er.a, idx: appIdx, range: null }];
+      wbwPlayGroup(wbwToken);
     } catch (e) { /* ignore */ }
   }
-
-  async function onRec() {
-    if (busy || starting) return;
-    const ay = data[surah][ayahIdx];
-    const key = surah + ':' + ay.a;
-    if (!rec) {
-      starting = true; render();
-      try {
-        try { await ensureModel(); } catch (e) { say(modelErr(e), true); return; }
-        if (!box || !box.classList.contains('show')) return;   // closed while it was getting ready
-        try { await startRec(); } catch (e) { say('تعذّر فتح الميكروفون. اسمح للتطبيق باستعماله من إعدادات الهاتف ثم أعد المحاولة. (السبب: ' + ((e && e.message) || e) + ')', true); return; }
-        say('تسجيل… ٠ ث — اقرأ الآية ثم اضغط «انتهيت»');
-      } finally { starting = false; render(); }
-      return;
-    }
-    busy = true; render();
-    say('جارٍ الاستماع إلى قراءتك…');
-    const audio = await stopRec();
-    if (!audio || audio.length < 16000 * 0.5) { busy = false; say('التسجيل قصير جداً أو تعذّرت قراءته، أعد المحاولة.', true); render(); return; }
-    try {
-      const h = await hear(audio);
-      if (!h.heard || h.heard.length < 3) { busy = false; say('لم يُسمع كلام واضح. اقترب من الميكروفون وأعد المحاولة.', true); render(); return; }
-      const ref = TajweedEngine.recited(ay, h.heard, 4, 3, h.times);
-      const res = TajweedEngine.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, tempo, strict: true });
-      // for the trial: what was heard in each word, and remarks left out only
-      // because the model was unsure (shown greyed, not counted)
-      const all = TajweedEngine.listen(ref, h.heard, { heardProbs: null, heardTimes: h.times, tempo, strict: true });
-      const bd = TajweedEngine.boundaries(ref.phonemes, h.heard);
-      const tk = TajweedEngine.tafkhimNotes(ref, h.heard, h.frames, h.tf);
-      res.forEach((w, k) => { if (tk[k] && tk[k].length) w.notes = w.notes.concat(tk[k]); });
-      results[key] = res.map((w, k) => {
-        const sp = ref.spans[k] || [0, 0];
-        const doubt = (all[k] ? all[k].notes : []).filter((n) => !w.notes.some((m) => m.msg === n.msg));
-        return { index: w.index, notes: w.notes, doubt, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]), tk: (tk.info && tk.info[k]) || [] };
-      });
-      busy = false; say('');
-      render();
-      const per = wordNotes(key);
-      if (Object.keys(per).some((i) => shownNotes(per[i]).length)) beep();
-    } catch (e) {
-      busy = false; say('حدث خطأ أثناء التحليل: ' + (e && e.message ? e.message : e), true); render();
-    }
-  }
-
-  function build() {
-    box = el('div', '', '');
-    box.id = 'tjOverlay';
-    box.innerHTML =
-      '<div class="tjHead"><span class="tjTitle">مصحّح التلاوة <small>(تجريبي)</small></span><button class="tjClose" aria-label="إغلاق">✕</button></div>' +
-      '<div class="tjBody">' +
-      '<div class="tjRow">' + SURAHS.map(([s, n]) => '<button class="tjSurahBtn" data-s="' + s + '">' + n + '</button>').join('') + '</div>' +
-      '<div class="tjRow">' + LEVELS.map(([l, n]) => '<button class="tjLevelBtn" data-l="' + l + '">' + n + '</button>').join('') + '</div>' +
-      '<div class="tjAyahLabel"></div>' +
-      '<div class="tjCard"><div class="tjText"></div></div>' +
-      '<div class="tjNav"><button class="tjPrev">→ السابقة</button><button class="tjRec">اقرأ الآية</button><button class="tjNext">التالية ←</button></div>' +
-      '<div class="tjStatus"></div>' +
-      '<div class="tjSummary"></div>' +
-      '<div class="tjNote"></div>' +
-      '<div class="tjNotice">' + NOTICE + '</div>' +
-      '<div class="tjFoot">قراءة حفص. يعمل دون إنترنت بعد تحميل نموذج الاستماع أول مرة. نموذج الاستماع: HisnLabs Tajweed v2 (المستخلص من نموذج «المعلّم القرآني» لـ obadx).</div>' +
-      '<div class="tjFirst"><div class="tjFirstCard"><div class="tjFirstTitle">تنبيه قبل الاستعمال</div><div class="tjFirstText">' + NOTICE + '</div><button class="tjFirstOk">فهمت</button></div></div>' +
-      '</div>';
+  function showBox(er, rect) {
+    const had = !!box;
+    if (box) box.remove();
+    box = document.createElement('div');
+    box.id = 'tjBox';
+    const Ay = ayahRec(er.s, er.a);
+    const word = Ay ? Ay.w[er.u] : '';
+    box.innerHTML = '<div class="tjBoxWord"></div><div class="tjBoxWhere"></div><div class="tjBoxNotes"></div><div class="tjBoxHeard"></div><div class="tjBoxHint">انقر الكلمة لتسمعها</div>';
+    box.querySelector('.tjBoxWord').textContent = word;
+    box.querySelector('.tjBoxWhere').textContent = 'سورة ' + SNAME(er.s) + '، الآية ' + A(er.a);
+    const ul = box.querySelector('.tjBoxNotes');
+    er.notes.forEach((n) => { const d = document.createElement('div'); d.textContent = '• ' + n.msg; ul.appendChild(d); });
+    box.querySelector('.tjBoxHeard').textContent = 'سمعتُ: ' + (readable(er.heard) || '—');
     document.body.appendChild(box);
-    box.querySelector('.tjClose').addEventListener('click', () => close(true));
-    box.querySelectorAll('.tjSurahBtn').forEach((b) => b.addEventListener('click', () => { if (rec || busy) return; surah = +b.dataset.s; ayahIdx = 0; render(); }));
-    box.querySelectorAll('.tjLevelBtn').forEach((b) => b.addEventListener('click', () => { level = b.dataset.l; try { store.set('tj-level', level); } catch (e) { /* ignore */ } render(); }));
-    box.querySelector('.tjPrev').addEventListener('click', () => { if (rec || busy) return; ayahIdx = Math.max(0, ayahIdx - 1); render(); });
-    box.querySelector('.tjNext').addEventListener('click', () => { if (rec || busy) return; ayahIdx = Math.min(data[surah].length - 1, ayahIdx + 1); render(); });
-    box.querySelector('.tjRec').addEventListener('click', onRec);
-    box.querySelector('.tjFirstOk').addEventListener('click', () => {
-      box.querySelector('.tjFirst').style.display = 'none';
-      try { store.set('tj-notice', '1'); } catch (e) { /* ignore */ }
-    });
-    let seen = false;
-    try { seen = store.get('tj-notice') === '1'; } catch (e) { /* ignore */ }
-    if (seen) box.querySelector('.tjFirst').style.display = 'none';
-    box.querySelector('.tjText').addEventListener('click', (e) => { const w = e.target.closest('.tjWord'); if (w) showWord(+w.dataset.i); });
+    // under the word, or over it when there is no room below
+    const bw = box.offsetWidth, bh = box.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let top = rect.bottom + 8;
+    if (top + bh > vh - 8) top = Math.max(8, rect.top - bh - 8);
+    const left = Math.min(vw - bw - 8, Math.max(8, (rect.left + rect.right) / 2 - bw / 2));
+    if (!document.body.classList.contains('landscape-lock')) { box.style.top = top + 'px'; box.style.left = left + 'px'; }
+    else { box.style.top = '50%'; box.style.left = '50%'; box.style.transform = 'translate(-50%,-50%)'; }
+    boxKey = er.s + ':' + er.a + ':' + er.u;
+    if (!had) { try { pushBackLayer(boxLayer); } catch (e) { /* ignore */ } }
   }
-  function layer() { close(false); }
-  async function open() {
-    if (!box) build();
-    box.classList.add('show');
-    try { if (typeof pushBackLayer === 'function') pushBackLayer(layer); } catch (e) { /* ignore */ }
-    try { await ensureData(); } catch (e) { say('تعذّر تحميل بيانات السور.', true); return; }
-    render();
-    // start fetching the model in the background, so the first reading doesn't wait for it
-    ensureModel().catch((e) => say(modelErr(e) + ' سيُعاد المحاولة عند الضغط على «اقرأ الآية».', true));
+
+  // ---------------- the status line ----------------
+  function status(t, err) {
+    if (!pill) return;
+    let txt = t;
+    if (!txt) txt = ptr ? 'يستمع — ' + SNAME(ptr.s) + ' ' + A(ptr.a) : 'انقر الآية التي تبدأ منها';
+    pill.textContent = 'تصحيح القراءة: ' + txt;
+    pill.classList.toggle('err', !!err);
+    // just under the gold bar (upright)
+    const bar = document.getElementById('floatingFrameBar');
+    if (bar && !document.body.classList.contains('landscape-lock')) {
+      const r = bar.getBoundingClientRect();
+      if (r.height) pill.style.top = Math.round(r.bottom + 6) + 'px';
+    }
   }
-  function close(dropStep) {
-    if (rec) stopRec();
-    if (box) box.classList.remove('show');
-    try { if (typeof wbwStop === 'function') wbwStop(); } catch (e) { /* ignore */ }
-    if (dropStep) { try { dropBackLayer(layer); } catch (e) { /* ignore */ } }
+
+  // ---------------- switching on and off; taps ----------------
+  function setOn(v) {
+    if (v === on) return;
+    on = v;
+    document.body.classList.toggle('tj-live', on);
+    if (on) {
+      pill = document.createElement('div'); pill.id = 'tjPill';
+      document.body.appendChild(pill);
+      ptr = null; status('');
+      let seen = false;
+      try { seen = store.get('tj-notice') === '1'; } catch (e) { /* ignore */ }
+      if (!seen) {
+        const n = document.createElement('div'); n.id = 'tjNotice';
+        n.innerHTML = '<div class="tjNoticeCard"><div class="tjNoticeTitle">تنبيه قبل الاستعمال</div><div class="tjNoticeText"></div><button>فهمت</button></div>';
+        n.querySelector('.tjNoticeText').textContent = NOTICE;
+        n.querySelector('button').addEventListener('click', () => { n.remove(); try { store.set('tj-notice', '1'); } catch (e) { /* ignore */ } });
+        document.body.appendChild(n);
+      } else toast('تصحيح القراءة مفعّل: انقر الآية التي تبدأ منها');
+      ensureModel().then(() => status(''), (e) => status((e && e.message) || 'تعذّر تجهيز نموذج الاستماع', true));
+      clearInterval(paintTimer); paintTimer = setInterval(() => { if (errors.size) paint(); }, 1200);
+    } else {
+      stopMic(); queue.length = 0;
+      errors.clear(); paint();
+      closeBox(true);
+      clearInterval(paintTimer);
+      if (pill) { pill.remove(); pill = null; }
+      ptr = null;
+      toast('أُوقف تصحيح القراءة');
+    }
   }
-  window.TajweedTrainer = { open };
+  // a tap on the text while it is on: true when it was used here
+  function onTextTap(target) {
+    if (!on) return false;
+    const pt = typeof wbwTapPt !== 'undefined' ? wbwTapPt : null;
+    const hit = target && pt ? wbwWordAt(target, pt.x, pt.y) : null;
+    if (hit) {
+      const Ay = ayahRec(hit.surah, hit.ayah);
+      const u = refIndexOf(Ay, hit.idx);
+      const key = hit.surah + ':' + hit.ayah + ':' + u;
+      const er = errors.get(key);
+      if (er) {
+        if (box && boxKey === key) playWord(er, hit.idx);
+        else { const r = hit.range.getBoundingClientRect(); showBox(er, r); }
+        return true;
+      }
+    }
+    if (box) return true;       // while the box shows, only red words answer
+    const found = target && target.closest && typeof findAyahSegAt === 'function' ? findAyahSegAt(target) : null;
+    const s = hit ? hit.surah : found ? found.surah : null, a = hit ? hit.ayah : found ? found.ayah : null;
+    if (!s) return true;
+    // the reading starts (again) from this ayah
+    ptr = { s, a, w: 0 }; lastForced = false; queue.length = 0;
+    rememberLoaded(s); if (s < 114) rememberLoaded(s + 1);
+    loadSurah(s).catch(() => status('تعذّر تحميل بيانات السورة، تحقّق من الاتصال بالإنترنت', true));
+    startMic().then(() => status(''), (e) => status('تعذّر فتح الميكروفون. اسمح للتطبيق باستعماله من إعدادات الهاتف. (' + ((e && e.message) || e) + ')', true));
+    return true;
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopMic(); else if (on && ptr) startMic().catch(() => {}); });
+  window.TajweedLive = { toggle: () => setOn(!on), setOn, isOn: () => on, onTextTap, paint,
+    // for tests: judge a heard script as if it had been read
+    _test: { judgeHeard: (heard, forced) => judge({ _h: { heard, probs: null, times: null }, forced }),
+      get ptr() { return ptr; }, set ptr(v) { ptr = v; }, errors, loadSurah, refOf, rememberLoaded, placeStretch } };
 })();

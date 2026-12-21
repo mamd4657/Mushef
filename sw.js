@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v218';
+const CACHE_NAME = 'mushaf-cache-v219';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
   let hostname = '';
   try { hostname = new URL(event.request.url).hostname; } catch (e) { /* ignore */ }
   const isAudio = AUDIO_HOSTS.some((h) => hostname === h || hostname.endsWith('.' + h));
-  const isTajweedModel = /\/model\/[^/]+\.onnx$/.test(new URL(event.request.url).pathname);
+  const isTajweedModel = /\/model\/[^/]+\.onnx$/.test(new URL(event.request.url).pathname) || /\/tajweed\/\d+\.json$/.test(new URL(event.request.url).pathname);
   if (isTajweedModel || TAJWEED_HOSTS.some((h) => hostname === h)) {
     event.respondWith(
       caches.open(TAJWEED_CACHE_NAME).then((cache) =>
