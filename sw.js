@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v217';
+const CACHE_NAME = 'mushaf-cache-v218';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -15,6 +15,24 @@ const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'qu
 // works offline afterwards and an app update doesn't download them again.
 const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v4';
 const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net', 'unpkg.com'];
+// The saved copy of a file: from this version's own copy first; only if it
+// has none yet, from the newest older copy still kept. (A plain
+// caches.match() looks through the caches oldest first, so after an update
+// whose first download was cut short it could bring back a much older
+// version of the page on a slow connection.)
+function appVersionOf(name) { const m = /^mushaf-cache-v(\d+)$/.exec(name); return m ? parseInt(m[1], 10) : -1; }
+function savedCopy(request) {
+  return caches.open(CACHE_NAME).then((c) => c.match(request)).then((hit) => hit || caches.keys().then((keys) => {
+    const older = keys.filter((k) => k !== CACHE_NAME && appVersionOf(k) >= 0).sort((a, b) => appVersionOf(b) - appVersionOf(a));
+    let p = Promise.resolve(undefined);
+    older.forEach((k) => { p = p.then((r) => r || caches.open(k).then((c) => c.match(request))); });
+    return p;
+  }));
+}
+// once this version holds the page, older copies of the app go
+function dropOlderAppCaches() {
+  return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && appVersionOf(k) >= 0).map((k) => caches.delete(k))));
+}
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));
   self.skipWaiting();
@@ -86,6 +104,7 @@ self.addEventListener('fetch', (event) => {
         // quietly at a safe moment (see the page's update script).
         const changed = !old || (old.headers.get('etag') || old.headers.get('last-modified') || '') !== (resp.headers.get('etag') || resp.headers.get('last-modified') || '');
         return cache.put(event.request, clone).then(() => {
+          if (isPage) dropOlderAppCaches().catch(() => {});
           if (isPage && servedSaved && changed) {
             self.clients.matchAll({ type: 'window' }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'mushaf-update-ready' })));
           }
@@ -95,7 +114,7 @@ self.addEventListener('fetch', (event) => {
     return resp;
   });
   event.waitUntil(network.catch(() => {}));
-  const cachedCopy = () => caches.match(event.request).then((cached) => cached || (event.request.mode === 'navigate' ? caches.match('./index.html') : undefined));
+  const cachedCopy = () => savedCopy(event.request).then((cached) => cached || (event.request.mode === 'navigate' ? savedCopy('./index.html') : undefined));
   event.respondWith(new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (!done && r) { done = true; resolve(r); } };
