@@ -631,14 +631,13 @@
   let on = false;
   let session = null, ortReady = null;
   const surahData = {};          // surah -> Promise of its ayat
-  let ptr = null;                // where the reading goes on: { s, a (ayah no.), w (word index) }
   let lastForced = false;        // the stretch before was cut (too long), not ended by a pause
   const errors = new Map();      // 's:a:u' -> { s, a, u, notes, heard }
   let mic = null;                // { stream, ctx, src, proc }
   const queue = [];
   let working = false;
   let pill = null, box = null, boxKey = null;
-  let lastMatch = null, lastHeard = '';
+  let lastMatch = null, lastHeard = '', lastAt = null;
 
   // ---------------- the model ----------------
   function loadScript(src) {
@@ -799,53 +798,72 @@
   const sq = (t) => t.replace(/[ڇؙۜـ۪]/g, '').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/([اۥۦ])\1+/g, '$1');
   const ISTIADHA = 'ءَعُوذُبِللَااهِمِنَششَيطَاانِررَجِۦۦم';
 
-  // Which words a stretch of reading was: it starts near where the last one
-  // ended (a few words back for a repeat, the ayah's start, the previous
-  // ayah's start, or a little ahead) and runs on over ayah ends.
+  // the ayat on the screen now (the basmala over a surah as its ayah 0), in order
+  function visibleAyat() {
+    const wrap = document.querySelector(document.body.classList.contains('layout-free') || (typeof layoutMode !== 'undefined' && layoutMode === 'free') ? '#freeScrollWrap' : '#vScrollWrap');
+    if (!wrap) return [];
+    const vr = wrap.getBoundingClientRect();
+    const seen = new Set(), out = [];
+    wrap.querySelectorAll('.ayah-seg, .qbsm[data-surah], .qcombo[data-surah] .cbsm').forEach((el) => {
+      if (el.closest('#swipeOverlay')) return;
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom < vr.top || r.top > vr.bottom || r.right < vr.left || r.left > vr.right) return;
+      let sN, aN;
+      if (el.classList.contains('ayah-seg')) { sN = parseInt(el.dataset.surah, 10); aN = parseInt(el.dataset.ayah, 10); }
+      else { sN = parseInt(el.closest('[data-surah]').dataset.surah, 10); aN = 0; if (!hasBasmala(sN)) return; }
+      const k = sN + ':' + aN;
+      if (!sN || seen.has(k)) return;
+      seen.add(k); out.push({ s: sN, a: aN });
+    });
+    return out;
+  }
+  // Which words a stretch of reading was: any run of words of the text on
+  // the screen (an ayah, part of one, one word, running on into the ayah
+  // after it), in any order from one stretch to the next - read again, an
+  // ayah before, one after; within the stretch the words keep their order.
   async function placeStretch(heard) {
     const h = sq(heard);
-    const s = ptr.s;
-    const L = await ayatOf(s);
-    const nA = L.length - 1, aMin = L[0] ? 0 : 1;
-    const starts = new Map();
-    const addStart = (a, w) => { if (a >= aMin && a <= nA && w >= 0 && w < L[a].w.length) starts.set(a + ':' + w, [a, w]); };
-    for (let d = -3; d <= 2; d++) {
-      let a = ptr.a, w = ptr.w + d;
-      if (w < 0 && a > aMin) { a -= 1; w = L[a].w.length + w; }
-      if (a <= nA && a >= aMin && w >= L[a].w.length) { w -= L[a].w.length; a += 1; }
-      addStart(a, w);
-    }
-    addStart(ptr.a, 0); addStart(ptr.a - 1, 0);
-    if (ptr.a >= aMin && ptr.a <= nA && ptr.w >= L[ptr.a].w.length - 1) addStart(ptr.a + 1, 0);
-    // at a surah's opening the basmala may come first, or be left out
-    if (ptr.a <= 1 && ptr.w === 0) { addStart(0, 0); addStart(1, 0); }
+    const vis = visibleAyat();
+    if (!vis.length) return null;
+    const lists = {};
+    for (const v of vis) if (!lists[v.s]) lists[v.s] = await ayatOf(v.s);
     let best = null;
     const maxLen = Math.round(h.length * 1.7) + 12;
-    for (const [a0, w0] of starts.values()) {
-      // the words from here on, ayah by ayah, as one script (each ayah
-      // started as after a pause and read through); a prefix of it ending
-      // at a word's end stands for a stretch ending there
-      let exp = '';
-      const ends = [];   // [length of exp at the end of word, ayah, words read in it]
-      for (let a = a0, from = w0; a <= nA && exp.length < maxLen; a++, from = 0) {
-        const Ay = L[a], n = Ay.w.length, F = Ay.F;
-        const base = exp.length;
-        const whole = quickPh(Ay, from, n);
-        const la = Ay.S[from] ? Ay.S[from].ph.length : whole.length;
-        for (let k = from + 1; k <= n; k++) {
-          const end = k === n ? whole.length : (k === from + 1 ? la : la + F.sp[k - 1][1] - F.sp[from + 1][0]);
-          ends.push([base + end, a, k]);
+    // (the same words in two places - the basmala, «ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ» -
+    // go to the one nearer the last stretch)
+    const lastI = lastAt ? vis.findIndex((v) => v.s === lastAt.s && v.a === lastAt.a) : -1;
+    for (let vi = 0; vi < vis.length; vi++) {
+      const v = vis[vi];
+      const L = lists[v.s], nA = L.length - 1;
+      if (!L[v.a]) continue;
+      const near = lastI < 0 ? 0 : Math.abs(vi - lastI) * 0.001;
+      for (let w0 = 0; w0 < L[v.a].w.length; w0++) {
+        // the words from here on, ayah by ayah (into the next two at most),
+        // as one script; a prefix of it ending at a word's end stands for a
+        // stretch ending there
+        let exp = '';
+        const ends = [];
+        for (let a = v.a, from = w0; a <= Math.min(nA, v.a + 2) && exp.length < maxLen; a++, from = 0) {
+          const Ay = L[a]; if (!Ay) break;
+          const n = Ay.w.length, F = Ay.F;
+          const base = exp.length;
+          const whole = quickPh(Ay, from, n);
+          const la = Ay.S[from] ? Ay.S[from].ph.length : whole.length;
+          for (let k = from + 1; k <= n; k++) {
+            const end = k === n ? whole.length : (k === from + 1 ? la : la + F.sp[k - 1][1] - F.sp[from + 1][0]);
+            ends.push([base + end, a, k]);
+          }
+          exp += whole;
         }
-        exp += whole;
-      }
-      const sx = sq(exp);
-      const cost = prefixCosts(sx, h);
-      for (const [len, ea, ek] of ends) {
-        const c = cost[Math.min(cost.length - 1, sq(exp.slice(0, len)).length)];
-        if (!best || c < best.c) best = { c, a0, w0, ea, ek };
+        const cost = prefixCosts(sq(exp), h);
+        for (const [len, ea, ek] of ends) {
+          const c = cost[Math.min(cost.length - 1, sq(exp.slice(0, len)).length)] + near;
+          if (!best || c < best.c) best = { c, s: v.s, a0: v.a, w0, ea, ek };
+        }
       }
     }
     if (!best) return null;
+    const L = lists[best.s], nA = L.length - 1;
     // the exact reading of the best few ends, the last word as stopped on
     const exact = (a0, w0, ea, ek) => {
       const parts = [];
@@ -860,7 +878,7 @@
     for (let dk = -1; dk <= 1; dk++) {
       let ea = best.ea, ek = best.ek + dk;
       if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = L[ea].w.length; }
-      if (ek > L[ea].w.length) { if (ea + 1 > nA) continue; ea += 1; ek = 1; }
+      if (ek > L[ea].w.length) { if (ea + 1 > nA || !L[ea + 1]) continue; ea += 1; ek = 1; }
       if (ea === best.a0 && ek <= best.w0) continue;
       const parts = exact(best.a0, best.w0, ea, ek);
       const c = E().distance(sq(parts.map((p) => p.ref.phonemes).join('')), h);
@@ -869,7 +887,7 @@
     candidates.sort((p, q) => p.c - q.c);
     const pick = candidates[0];
     if (!pick) return null;
-    return { cost: pick.c / Math.max(1, h.length), parts: pick.parts, end: { a: pick.ea, k: pick.ek } };
+    return { cost: pick.c / Math.max(1, h.length), s: best.s, parts: pick.parts, end: { a: pick.ea, k: pick.ek } };
   }
 
   // The lam: always light (tarqiq), except the lam of the divine name after
@@ -944,28 +962,21 @@
     // which ayah each word of the joined reading belongs to
     const owner = [];
     place.parts.forEach((p) => { for (let k = p.from; k < p.to; k++) owner.push([p.a, k]); });
+    // only this stretch's red lines show (the last one's went when it began)
+    errors.clear(); closeBox(true);
     res.forEach((w, k) => {
       if (!owner[k]) return;
       if (lastForced && k === 0) return;                         // the word cut off before
       if (seg.forced && k === res.length - 1) return;            // the word cut off now
       const [a, u] = owner[k];
-      const key = ptr.s + ':' + a + ':' + u;
       const notes = w.notes.filter(keepNote);
       if (notes.length) {
         const sp = ref.spans[k] || [0, 0];
-        errors.set(key, { s: ptr.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
-      } else errors.delete(key);
+        errors.set(place.s + ':' + a + ':' + u, { s: place.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
+      }
     });
-    // go on from the end (or from the cut-off word)
-    let { a, k } = place.end;
-    if (seg.forced && k > 1) k -= 1;
     lastForced = !!seg.forced;
-    const L = await ayatOf(ptr.s);
-    if (k >= L[a].w.length) {
-      if (a < L.length - 1) { a += 1; k = 0; }
-      else if (ptr.s < 114) { ptr = { s: ptr.s + 1, a: hasBasmala(ptr.s + 1) ? 0 : 1, w: 0 }; ayatOf(ptr.s).catch(() => {}); paint(); status(''); return; }
-    }
-    ptr = { s: ptr.s, a, w: k };
+    lastAt = { s: place.s, a: place.end.a };
     paint();
     status('');
   }
@@ -990,11 +1001,13 @@
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const rate = ctx.sampleRate;
     const FR = Math.round(rate * 0.02);     // 20 ms frames
-    let floor = 0.004, cur = [], speech = 0, silent = 0, started = false, pre = [];
+    let floor = 0.004, cur = [], speech = 0, silent = 0, started = false, pre = [], cleared = false;
     const frames = [];
     let acc = new Float32Array(0);
     proc.onaudioprocess = (ev) => {
       const inp = ev.inputBuffer.getChannelData(0);
+      // the app's own voice (a word played from the box, a recitation) is not the reader's
+      if (appSounding()) { acc = new Float32Array(0); started = false; cur = []; speech = 0; silent = 0; pre = []; ev.outputBuffer.getChannelData(0).fill(0); return; }
       const all = new Float32Array(acc.length + inp.length); all.set(acc); all.set(inp, acc.length);
       let o = 0;
       for (; o + FR <= all.length; o += FR) {
@@ -1006,10 +1019,12 @@
         if (!started) {
           pre.push(f); if (pre.length > 15) pre.shift();     // 300 ms before the voice
           speech = loud ? speech + 1 : 0;
-          if (speech >= 3) { started = true; cur = pre.slice(); pre = []; silent = 0; }
+          if (speech >= 3) { started = true; cur = pre.slice(); pre = []; silent = 0; cleared = false; }
         } else {
           cur.push(f);
           silent = loud ? 0 : silent + 1;
+          // a new stretch begun (0.2 s of voice): the last one's red lines and its box go
+          if (!cleared && cur.length >= 25 && !appSounding()) { cleared = true; if (errors.size || box) { errors.clear(); closeBox(true); paint(); } }
           const len = cur.length * 0.02;
           // a pause of 0.36 s ends the stretch (each stretch is judged as soon
           // as it ends, even a single word); one over 24 s is cut at the next
@@ -1034,6 +1049,13 @@
     };
     src.connect(proc); proc.connect(ctx.destination);
     mic = { stream, ctx, src, proc };
+  }
+  let muteUntil = 0;
+  function appSounding() {
+    if (Date.now() < muteUntil) return true;
+    try { if (typeof wbwAudio !== 'undefined' && !wbwAudio.paused) { muteUntil = Date.now() + 500; return true; } } catch (e) { /* ignore */ }
+    for (const a of document.querySelectorAll('audio')) if (!a.paused) { muteUntil = Date.now() + 500; return true; }
+    return false;
   }
   function resample(x, rate) {
     const n = Math.round(x.length * 16000 / rate), y = new Float32Array(n);
@@ -1087,6 +1109,7 @@
   }
   function boxLayer() { closeBox(false); }
   function playWord(er, appIdx) {
+    muteUntil = Date.now() + 1200;
     try {
       if (typeof wbwStop === 'function') wbwStop();
       wbwToken++; wbwPending = [{ surah: er.s, ayah: er.a, idx: appIdx, range: null }];
@@ -1100,7 +1123,7 @@
     box.id = 'tjBox';
     const Ay = ayahRec(er.s, er.a);
     const word = Ay ? Ay.w[er.u] : '';
-    box.innerHTML = '<div class="tjBoxWord"></div><div class="tjBoxWhere"></div><div class="tjBoxNotes"></div><div class="tjBoxHeard"></div><div class="tjBoxHint">انقر الكلمة لتسمعها</div>';
+    box.innerHTML = '<button class="tjBoxX" aria-label="إغلاق">×</button><div class="tjBoxWord"></div><div class="tjBoxWhere"></div><div class="tjBoxNotes"></div><div class="tjBoxHeard"></div><div class="tjBoxHint">انقر الكلمة لتسمعها</div>';
     box.querySelector('.tjBoxWord').textContent = word;
     box.querySelector('.tjBoxWhere').textContent = er.a === 0 ? 'البسملة في أول سورة ' + SNAME(er.s) : 'سورة ' + SNAME(er.s) + '، الآية ' + A(er.a);
     const ul = box.querySelector('.tjBoxNotes');
@@ -1117,13 +1140,36 @@
     else { box.style.top = '50%'; box.style.left = '50%'; box.style.transform = 'translate(-50%,-50%)'; }
     boxKey = er.s + ':' + er.a + ':' + er.u;
     if (!had) { try { pushBackLayer(boxLayer); } catch (e) { /* ignore */ } }
+    box.querySelector('.tjBoxX').addEventListener('click', (e) => { e.stopPropagation(); closeBox(true); });
+    // moved anywhere with a finger
+    let drag = null;
+    box.addEventListener('touchstart', (e) => {
+      if (e.target.closest('.tjBoxX') || e.touches.length !== 1) return;
+      // (in the page's own terms: turned sideways the whole page is rotated)
+      const lp = (x, y) => (typeof localPoint === 'function' ? localPoint(x, y) : { x, y });
+      const p0 = lp(e.touches[0].clientX, e.touches[0].clientY);
+      const l0 = box.offsetLeft, t0 = box.offsetTop;
+      box.style.transform = ''; box.style.left = l0 + 'px'; box.style.top = t0 + 'px';
+      drag = { lp, x: p0.x, y: p0.y, l: l0, t: t0 };
+      e.stopPropagation();
+    }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (!drag) return;
+      const t = drag.lp(e.touches[0].clientX, e.touches[0].clientY);
+      const W = document.body.clientWidth || window.innerWidth, H = document.body.clientHeight || window.innerHeight;
+      const l = Math.min(W - 40, Math.max(40 - box.offsetWidth, drag.l + t.x - drag.x));
+      const tp = Math.min(H - 40, Math.max(0, drag.t + t.y - drag.y));
+      box.style.left = l + 'px'; box.style.top = tp + 'px';
+      e.preventDefault(); e.stopPropagation();
+    }, { passive: false });
+    box.addEventListener('touchend', (e) => { drag = null; e.stopPropagation(); });
   }
 
   // ---------------- the status line ----------------
   function status(t, err) {
     if (!pill) return;
     let txt = t;
-    if (!txt) txt = ptr ? 'يستمع — ' + SNAME(ptr.s) + ' ' + (ptr.a === 0 ? 'البسملة' : A(ptr.a)) + (lastMatch !== null ? ' · مطابقة آخر مقطع ' + A(lastMatch) + '٪' : '') : 'انقر الآية التي تبدأ منها';
+    if (!txt) txt = (mic ? 'يستمع — اقرأ ما تشاء من النص الظاهر' : 'جارٍ التجهيز…') + (lastMatch !== null ? ' · مطابقة آخر مقطع ' + A(lastMatch) + '٪' : '');
     pill.textContent = 'تصحيح القراءة: ' + txt;
     pill.classList.toggle('err', !!err);
     // just under the gold bar (upright)
@@ -1142,7 +1188,8 @@
     if (on) {
       pill = document.createElement('div'); pill.id = 'tjPill';
       document.body.appendChild(pill);
-      ptr = null; status('');
+      status('');
+      openMic(); prefetchVisible();
       let seen = false;
       try { seen = store.get('tj-notice') === '1'; } catch (e) { /* ignore */ }
       if (!seen) {
@@ -1151,16 +1198,15 @@
         n.querySelector('.tjNoticeText').textContent = NOTICE;
         n.querySelector('button').addEventListener('click', () => { n.remove(); try { store.set('tj-notice', '1'); } catch (e) { /* ignore */ } });
         document.body.appendChild(n);
-      } else toast('تصحيح القراءة مفعّل: انقر الآية التي تبدأ منها');
+      } else toast('تصحيح القراءة مفعّل: اقرأ ما تشاء من النص الظاهر');
       ensureModel().then(() => status(''), (e) => status((e && e.message) || 'تعذّر تجهيز نموذج الاستماع', true));
-      clearInterval(paintTimer); paintTimer = setInterval(() => { if (errors.size) paint(); }, 1200);
+      clearInterval(paintTimer); paintTimer = setInterval(() => { if (errors.size) paint(); prefetchVisible(); }, 1200);
     } else {
       stopMic(); queue.length = 0;
       errors.clear(); paint();
       closeBox(true);
       clearInterval(paintTimer);
       if (pill) { pill.remove(); pill = null; }
-      ptr = null;
       toast('أُوقف تصحيح القراءة');
     }
   }
@@ -1185,20 +1231,17 @@
       }
     }
     if (box) return true;       // while the box shows, only red words answer
-    const found = target && target.closest && typeof findAyahSegAt === 'function' ? findAyahSegAt(target) : null;
-    let s = hit ? hit.surah : found ? found.surah : null, a = hit ? hit.ayah : found ? found.ayah : null;
-    if (!hit && bas && basS && hasBasmala(basS)) { s = basS; a = 0; }
-    if (!s) return true;
-    // the reading starts (again) from this ayah
-    ptr = { s, a, w: 0 }; lastForced = false; queue.length = 0;
-    rememberLoaded(s); if (s < 114) rememberLoaded(s + 1);
-    loadSurah(s).catch(() => status('تعذّر تحميل بيانات السورة، تحقّق من الاتصال بالإنترنت', true));
-    startMic().then(() => status(''), (e) => status('تعذّر فتح الميكروفون. اسمح للتطبيق باستعماله من إعدادات الهاتف. (' + ((e && e.message) || e) + ')', true));
-    return true;
+    if (!mic) openMic();         // (if the microphone was refused or closed)
+    return false;                // the rest of the text works as usual
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopMic(); else if (on && ptr) startMic().catch(() => {}); });
+  function openMic() {
+    startMic().then(() => status(''), (e) => status('تعذّر فتح الميكروفون. اسمح للتطبيق باستعماله من إعدادات الهاتف. (' + ((e && e.message) || e) + ')', true));
+  }
+  // the references of the surahs on the screen, fetched ahead
+  function prefetchVisible() { const seen = {}; visibleAyat().forEach((v) => { if (!seen[v.s]) { seen[v.s] = 1; ayatOf(v.s).catch(() => {}); } }); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopMic(); else if (on) startMic().catch(() => {}); });
   window.TajweedLive = { toggle: () => setOn(!on), setOn, isOn: () => on, onTextTap, paint,
     // for tests: judge a heard script as if it had been read
     _test: { judgeHeard: (heard, forced) => judge({ _h: { heard, probs: null, times: null }, forced }),
-      get ptr() { return ptr; }, set ptr(v) { ptr = v; }, errors, loadSurah, refOf, rememberLoaded, placeStretch } };
+      errors, loadSurah, refOf, rememberLoaded, placeStretch, visibleAyat, ayatOf } };
 })();
