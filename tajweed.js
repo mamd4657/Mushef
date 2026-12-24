@@ -866,12 +866,8 @@
     if (!h.heard || h.heard.length < 4) return;
     const place = await placeStretch(h.heard);
     if (!place || place.cost > 0.45) {
-      // the isti'adha, or the basmala before a surah: nothing to judge
-      const hq = sq(h.heard);
-      const fat = await loadSurah(1).catch(() => null);
-      const known = [ISTIADHA].concat(fat ? [fat[0].F.ph] : []);
-      if (known.some((k) => E().distance(sq(k), hq) <= Math.max(4, hq.length * 0.35))) { status(''); return; }
-      status('لم أتبيّن ما قرأتَ، تابع القراءة', true); return;
+      // anything else not made out is taken as read correctly, quietly
+      status(''); return;
     }
     const eng = E();
     const ref = eng.join(place.parts.map((p) => [p.ref, p.from]));
