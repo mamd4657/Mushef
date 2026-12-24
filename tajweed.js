@@ -638,6 +638,7 @@
   const queue = [];
   let working = false;
   let pill = null, box = null, boxKey = null;
+  let lastMatch = null, lastHeard = '';
 
   // ---------------- the model ----------------
   function loadScript(src) {
@@ -696,16 +697,18 @@
     const lp = outMap.logprobs || outMap[Object.keys(outMap)[0]];
     const T = lp.dims[1], V = lp.dims[2], d = lp.data;
     const step = x.length / 16000 / T;
-    let out = '', probs = [], times = [], prev = 0, last = -1;
+    let out = '', probs = [], times = [], fr = [], prev = 0, last = -1;
     for (let t = 0; t < T; t++) {
       let bi = 0, bv = -Infinity;
       for (let v = 0; v < V; v++) { const z = d[t * V + v]; if (z > bv) { bv = z; bi = v; } }
       if (bi !== 0) last = t;
-      if (bi !== prev && bi !== 0) { out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000); }
+      if (bi !== prev && bi !== 0) { out += PHONEMES[bi - 1]; probs.push(Math.exp(bv)); times.push((t + 0.5) * step - LEAD / 16000); fr.push(t); }
       prev = bi;
     }
     times.push(last >= 0 ? (last + 1) * step - LEAD / 16000 : 0);
-    return { heard: out, probs, times };
+    // the model's second head: heavy / light, frame by frame
+    const tf = outMap.tafkheem && outMap.tafkheem.dims[1] === T ? outMap.tafkheem.data : null;
+    return { heard: out, probs, times, frames: fr, tf };
   }
 
   // ---------------- the references ----------------
@@ -715,6 +718,18 @@
       surahData[s].catch(() => { delete surahData[s]; });
     }
     return surahData[s];
+  }
+  // the surah's ayat indexed by their number, its basmala (al-Fatiha's
+  // first ayah, read the same) as ayah 0 - for every surah but al-Fatiha
+  // (where it is ayah 1) and at-Tawbah (none)
+  const hasBasmala = (s) => s !== 1 && s !== 9;
+  function ayatOf(s) {
+    if (surahData[s] && surahData[s].__l) return Promise.resolve(surahData[s].__l);
+    return Promise.all([loadSurah(s), hasBasmala(s) ? loadSurah(1) : null]).then(([v, f]) => {
+      const l = [f ? f[0] : undefined].concat(v);
+      if (surahData[s]) surahData[s].__l = l;
+      return l;
+    });
   }
   // words [a, b) of an ayah, put together from its pieces
   function packed(Ay, a, b) {
@@ -779,7 +794,9 @@
     }
     return out;
   }
-  const sq = (t) => t.replace(/([اۥۦ])\1+/g, '$1');   // madd lengths don't count when choosing
+  // for choosing where a stretch is (not for judging it): madd lengths,
+  // ghunnah / ikhfa / qalqalah marks and the like don't count
+  const sq = (t) => t.replace(/[ڇؙۜـ۪]/g, '').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/([اۥۦ])\1+/g, '$1');
   const ISTIADHA = 'ءَعُوذُبِللَااهِمِنَششَيطَاانِررَجِۦۦم';
 
   // Which words a stretch of reading was: it starts near where the last one
@@ -788,18 +805,20 @@
   async function placeStretch(heard) {
     const h = sq(heard);
     const s = ptr.s;
-    const ayat = await loadSurah(s);
-    const nA = ayat.length;
+    const L = await ayatOf(s);
+    const nA = L.length - 1, aMin = L[0] ? 0 : 1;
     const starts = new Map();
-    const addStart = (a, w) => { if (a >= 1 && a <= nA && w >= 0 && w < ayat[a - 1].w.length) starts.set(a + ':' + w, [a, w]); };
+    const addStart = (a, w) => { if (a >= aMin && a <= nA && w >= 0 && w < L[a].w.length) starts.set(a + ':' + w, [a, w]); };
     for (let d = -3; d <= 2; d++) {
       let a = ptr.a, w = ptr.w + d;
-      if (w < 0 && a > 1) { a -= 1; w = ayat[a - 1].w.length + w; }
-      if (a <= nA && w >= ayat[a - 1].w.length) { w -= ayat[a - 1].w.length; a += 1; }
+      if (w < 0 && a > aMin) { a -= 1; w = L[a].w.length + w; }
+      if (a <= nA && a >= aMin && w >= L[a].w.length) { w -= L[a].w.length; a += 1; }
       addStart(a, w);
     }
     addStart(ptr.a, 0); addStart(ptr.a - 1, 0);
-    if (ptr.w >= ayat[Math.min(nA, ptr.a) - 1].w.length - 1) addStart(ptr.a + 1, 0);
+    if (ptr.a >= aMin && ptr.a <= nA && ptr.w >= L[ptr.a].w.length - 1) addStart(ptr.a + 1, 0);
+    // at a surah's opening the basmala may come first, or be left out
+    if (ptr.a <= 1 && ptr.w === 0) { addStart(0, 0); addStart(1, 0); }
     let best = null;
     const maxLen = Math.round(h.length * 1.7) + 12;
     for (const [a0, w0] of starts.values()) {
@@ -809,7 +828,7 @@
       let exp = '';
       const ends = [];   // [length of exp at the end of word, ayah, words read in it]
       for (let a = a0, from = w0; a <= nA && exp.length < maxLen; a++, from = 0) {
-        const Ay = ayat[a - 1], n = Ay.w.length, F = Ay.F;
+        const Ay = L[a], n = Ay.w.length, F = Ay.F;
         const base = exp.length;
         const whole = quickPh(Ay, from, n);
         const la = Ay.S[from] ? Ay.S[from].ph.length : whole.length;
@@ -831,7 +850,7 @@
     const exact = (a0, w0, ea, ek) => {
       const parts = [];
       for (let a = a0; a <= ea; a++) {
-        const Ay = ayat[a - 1];
+        const Ay = L[a];
         const from = a === a0 ? w0 : 0, to = a === ea ? ek : Ay.w.length;
         if (to > from) parts.push({ a, from, to, ref: refOf(Ay, from, to) });
       }
@@ -840,8 +859,8 @@
     const candidates = [];
     for (let dk = -1; dk <= 1; dk++) {
       let ea = best.ea, ek = best.ek + dk;
-      if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = ayat[ea - 1].w.length; }
-      if (ek > ayat[ea - 1].w.length) { if (ea + 1 > nA) continue; ea += 1; ek = 1; }
+      if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = L[ea].w.length; }
+      if (ek > L[ea].w.length) { if (ea + 1 > nA) continue; ea += 1; ek = 1; }
       if (ea === best.a0 && ek <= best.w0) continue;
       const parts = exact(best.a0, best.w0, ea, ek);
       const c = E().distance(sq(parts.map((p) => p.ref.phonemes).join('')), h);
@@ -853,8 +872,51 @@
     return { cost: pick.c / Math.max(1, h.length), parts: pick.parts, end: { a: pick.ea, k: pick.ek } };
   }
 
+  // The lam: always light (tarqiq), except the lam of the divine name after
+  // a fatha or a damma, or with the reading begun on the name (its hamzat
+  // al-wasl is then read with a fatha): heavy (tafkhim). Judged from the
+  // model's heavy / light head over the frames of the heard lam; a remark
+  // only when the head clearly says the opposite (as the old trainer did:
+  // al-Husary's heavy lams of «الله» came out at 0.69 and 0.77).
+  function lamWanted(ph, i, word) {
+    // the divine name's lam: a word spelt with «لله», and there a doubled
+    // lam, a fatha and the long alif before the ha («للَاا…ه»)
+    if (!/لله/.test((word || '').replace(/[^\u0621-\u064A\u0671]/g, '').replace(/\u0671/g, 'ا'))) return 0;
+    if (!/^لل[َ]?ا+ه/.test(ph.slice(i, i + 12))) return 0;
+    let j = i - 1;
+    while (j >= 0 && /[ٲ]/.test(ph[j])) j--;
+    if (j < 0) return 1;                         // begun on the name
+    return /[َُاۥ]/.test(ph[j]) ? 1 : 0;           // after a fatha or a damma (and their long vowels)
+  }
+  function lamNotes(ref, heard, frames, tf) {
+    const out = ref.words.map(() => []);
+    if (!tf || !frames || frames.length !== heard.length) return out;
+    const T = tf.length / 4, ph = ref.phonemes, bd = E().boundaries(ph, heard);
+    for (let i = 0; i < ph.length; i++) {
+      if (ph[i] !== 'ل' || ph[i - 1] === 'ل') continue;
+      let e = i; while (ph[e] === 'ل') e++;
+      const wi = ref.spans.findIndex(([x, y]) => x <= i && i < y);
+      const want = lamWanted(ph, i, wi >= 0 ? ref.words[wi] : '');
+      const hs = bd[i], he = bd[e];
+      if (he <= hs || heard.slice(hs, he).indexOf('ل') < 0) continue;   // a wrong letter is already a remark
+      const a = frames[hs], z = Math.min(T, Math.max(a + 1, he < frames.length ? frames[he] : frames[he - 1] + 4));
+      let heavy = 0, light = 0, peak = 0;
+      for (let t = a; t < z; t++) {
+        const pb = Math.exp(tf[t * 4]), pm = Math.exp(tf[t * 4 + 1]) + Math.exp(tf[t * 4 + 3]), pr = Math.exp(tf[t * 4 + 2]);
+        heavy += pm; light += pr; peak = Math.max(peak, 1 - pb);
+      }
+      if (peak < 0.3 || heavy + light <= 0) continue;
+      const share = heavy / (heavy + light);
+      if (want ? share >= 0.3 : share <= 0.7) continue;
+      const w = ref.spans.findIndex(([x, y]) => x <= i && i < y);
+      if (w < 0) continue;
+      out[w].push({ rule: 'lam', severity: 'jali', pos: i,
+        msg: want ? 'لام لفظ الجلالة: رُقّقت، والصواب تفخيمها (بعد فتح أو ضم)' : 'اللام: فُخّمت، والصواب ترقيقها' });
+    }
+    return out;
+  }
   // the remarks kept: what makes a reading acceptable
-  const KEEP = new Set(['letter', 'vowel', 'vowel_added', 'dropped', 'added', 'word', 'shadda', 'idgham', 'iqlab', 'madd_letter']);
+  const KEEP = new Set(['letter', 'vowel', 'vowel_added', 'dropped', 'added', 'word', 'shadda', 'idgham', 'iqlab', 'madd_letter', 'lam']);
   function keepNote(n) {
     if (n.rule === 'NormalMaddRule' && /محذوف/.test(n.msg)) { n.msg = 'سقط حرف المد'; return true; }
     if (n.rule === 'iqlab') n.msg = 'إقلاب: نطقتَ النون، والصواب قلبها ميمًا';
@@ -863,9 +925,13 @@
 
   async function judge(seg) {
     const h = seg._h || await hear(seg.audio);
-    if (!h.heard || h.heard.length < 4) return;
+    if (!h.heard || h.heard.length < 2) return;
     const place = await placeStretch(h.heard);
-    if (!place || place.cost > 0.45) {
+    // (shown on the status line for now, to see how well what is heard
+    // matches the text on the reader's own phone)
+    lastMatch = place ? Math.max(0, Math.round((1 - place.cost) * 100)) : 0;
+    lastHeard = h.heard;
+    if (!place || place.cost > 0.55) {
       // anything else not made out is taken as read correctly, quietly
       status(''); return;
     }
@@ -873,6 +939,8 @@
     const ref = eng.join(place.parts.map((p) => [p.ref, p.from]));
     const res = eng.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, strict: true, shar: true });
     const bd = eng.boundaries(ref.phonemes, h.heard);
+    const lams = lamNotes(ref, h.heard, h.frames, h.tf);
+    res.forEach((w, k) => { if (lams[k] && lams[k].length) w.notes = w.notes.concat(lams[k]); });
     // which ayah each word of the joined reading belongs to
     const owner = [];
     place.parts.forEach((p) => { for (let k = p.from; k < p.to; k++) owner.push([p.a, k]); });
@@ -892,10 +960,10 @@
     let { a, k } = place.end;
     if (seg.forced && k > 1) k -= 1;
     lastForced = !!seg.forced;
-    const ayat = await loadSurah(ptr.s);
-    if (k >= ayat[a - 1].w.length) {
-      if (a < ayat.length) { a += 1; k = 0; }
-      else if (ptr.s < 114) { ptr = { s: ptr.s + 1, a: 1, w: 0 }; paint(); status(''); return; }
+    const L = await ayatOf(ptr.s);
+    if (k >= L[a].w.length) {
+      if (a < L.length - 1) { a += 1; k = 0; }
+      else if (ptr.s < 114) { ptr = { s: ptr.s + 1, a: hasBasmala(ptr.s + 1) ? 0 : 1, w: 0 }; ayatOf(ptr.s).catch(() => {}); paint(); status(''); return; }
     }
     ptr = { s: ptr.s, a, w: k };
     paint();
@@ -943,12 +1011,14 @@
           cur.push(f);
           silent = loud ? 0 : silent + 1;
           const len = cur.length * 0.02;
-          // a pause of 0.6 s ends the stretch; one over 24 s is cut at the next quiet moment (at 26 s anyway)
-          const cut = silent >= 30 || (len > 24 && !loud) || len > 26;
+          // a pause of 0.36 s ends the stretch (each stretch is judged as soon
+          // as it ends, even a single word); one over 24 s is cut at the next
+          // quiet moment (at 26 s anyway)
+          const cut = silent >= 18 || (len > 24 && !loud) || len > 26;
           if (cut) {
-            const forced = silent < 30;
+            const forced = silent < 18;
             const keep = forced ? cur : cur.slice(0, cur.length - Math.max(0, silent - 10));
-            if (keep.length * 0.02 >= 0.5) {
+            if (keep.length * 0.02 >= 0.3) {
               const audio = new Float32Array(keep.length * FR);
               keep.forEach((x, i) => audio.set(x, i * FR));
               queue.push({ audio: rate === 16000 ? audio : resample(audio, rate), forced });
@@ -986,15 +1056,17 @@
     if (!Ay || !Ay.m) return [u];
     const out = []; Ay.m.forEach((v, i) => { if (v === u) out.push(i); }); return out;
   }
-  const ayahRec = (s, a) => { const d = surahData[s]; return d && d.__v ? d.__v[a - 1] : null; };
-  function rememberLoaded(s) { loadSurah(s).then((v) => { surahData[s].__v = v; }); }
+  const ayahRec = (s, a) => { const d = surahData[s]; return d && d.__l ? d.__l[a] || null : null; };
+  function rememberLoaded(s) { ayatOf(s).catch(() => {}); }
   function paint() {
     if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
     const hl = new Highlight();
     errors.forEach((er) => {
       const Ay = ayahRec(er.s, er.a);
       const want = new Set(appIndicesOf(Ay, er.u));
-      document.querySelectorAll('.ayah-seg[data-surah="' + er.s + '"][data-ayah="' + er.a + '"]').forEach((el) => {
+      const sel = er.a === 0 ? '.qbsm[data-surah="' + er.s + '"], .qcombo[data-surah="' + er.s + '"] .cbsm'
+        : '.ayah-seg[data-surah="' + er.s + '"][data-ayah="' + er.a + '"]';
+      document.querySelectorAll(sel).forEach((el) => {
         if (el.closest('#swipeOverlay')) return;
         const wo = parseInt(el.dataset.wo || '0', 10) || 0;
         wbwTokensOf(el).forEach((tok, k) => { if (want.has(wo + k)) hl.add(wbwRangeOf(tok)); });
@@ -1030,7 +1102,7 @@
     const word = Ay ? Ay.w[er.u] : '';
     box.innerHTML = '<div class="tjBoxWord"></div><div class="tjBoxWhere"></div><div class="tjBoxNotes"></div><div class="tjBoxHeard"></div><div class="tjBoxHint">انقر الكلمة لتسمعها</div>';
     box.querySelector('.tjBoxWord').textContent = word;
-    box.querySelector('.tjBoxWhere').textContent = 'سورة ' + SNAME(er.s) + '، الآية ' + A(er.a);
+    box.querySelector('.tjBoxWhere').textContent = er.a === 0 ? 'البسملة في أول سورة ' + SNAME(er.s) : 'سورة ' + SNAME(er.s) + '، الآية ' + A(er.a);
     const ul = box.querySelector('.tjBoxNotes');
     er.notes.forEach((n) => { const d = document.createElement('div'); d.textContent = '• ' + n.msg; ul.appendChild(d); });
     box.querySelector('.tjBoxHeard').textContent = 'سمعتُ: ' + (readable(er.heard) || '—');
@@ -1051,7 +1123,7 @@
   function status(t, err) {
     if (!pill) return;
     let txt = t;
-    if (!txt) txt = ptr ? 'يستمع — ' + SNAME(ptr.s) + ' ' + A(ptr.a) : 'انقر الآية التي تبدأ منها';
+    if (!txt) txt = ptr ? 'يستمع — ' + SNAME(ptr.s) + ' ' + (ptr.a === 0 ? 'البسملة' : A(ptr.a)) + (lastMatch !== null ? ' · مطابقة آخر مقطع ' + A(lastMatch) + '٪' : '') : 'انقر الآية التي تبدأ منها';
     pill.textContent = 'تصحيح القراءة: ' + txt;
     pill.classList.toggle('err', !!err);
     // just under the gold bar (upright)
@@ -1096,7 +1168,11 @@
   function onTextTap(target) {
     if (!on) return false;
     const pt = typeof wbwTapPt !== 'undefined' ? wbwTapPt : null;
-    const hit = target && pt ? wbwWordAt(target, pt.x, pt.y) : null;
+    let hit = target && pt ? wbwWordAt(target, pt.x, pt.y) : null;
+    // the basmala over a surah (al-Fatiha's own is its first ayah): ayah 0 of that surah
+    const bas = target && target.closest ? target.closest('.qbsm, .cbsm') : null;
+    const basS = bas ? parseInt((bas.closest('[data-surah]') || {}).dataset ? bas.closest('[data-surah]').dataset.surah : '0', 10) : 0;
+    if (bas && basS && hasBasmala(basS)) hit = hit ? { surah: basS, ayah: 0, idx: hit.idx, range: hit.range } : null;
     if (hit) {
       const Ay = ayahRec(hit.surah, hit.ayah);
       const u = refIndexOf(Ay, hit.idx);
@@ -1110,7 +1186,8 @@
     }
     if (box) return true;       // while the box shows, only red words answer
     const found = target && target.closest && typeof findAyahSegAt === 'function' ? findAyahSegAt(target) : null;
-    const s = hit ? hit.surah : found ? found.surah : null, a = hit ? hit.ayah : found ? found.ayah : null;
+    let s = hit ? hit.surah : found ? found.surah : null, a = hit ? hit.ayah : found ? found.ayah : null;
+    if (!hit && bas && basS && hasBasmala(basS)) { s = basS; a = 0; }
     if (!s) return true;
     // the reading starts (again) from this ayah
     ptr = { s, a, w: 0 }; lastForced = false; queue.length = 0;

@@ -274,8 +274,8 @@ body.dark-mode #resumeBox,body.dark-mode #resumeBoxKhatma{background:#7A5A00;col
 /* ---- مصحّح التلاوة (تجريبي) ---- */
 /* تصحيح القراءة: red lines under the words read wrongly, its status line, its box */
 ::highlight(tj-err){text-decoration:underline;text-decoration-color:#E0201B;text-decoration-thickness:3px;text-decoration-skip-ink:none;}
-body.tj-live #floatingFrameBar .fbBookmarkSlot{background:#C62828;} /* red between the ribbon and its frame, as the page-number box turns blue */
-body.dark-mode.tj-live #floatingFrameBar .fbBookmarkSlot{background:#E05555;}
+body.tj-live #floatingFrameBar .fbBookmarkSlot{background:#F28B8B;} /* red between the ribbon and its frame, as the page-number box turns blue */
+body.dark-mode.tj-live #floatingFrameBar .fbBookmarkSlot{background:#E88A8A;}
 #tjPill{position:fixed;top:calc(var(--topInset, 0px) + 58px);left:50%;transform:translateX(-50%);z-index:9400;max-width:92vw;direction:rtl;padding:5px 12px;border-radius:14px;background:rgba(14,68,51,.92);color:#F6EFDC;font-family:sans-serif;font-size:14px;font-weight:700;line-height:1.5;pointer-events:none;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.25);}
 #tjPill.err{background:rgba(160,30,30,.94);}
 body.landscape-lock #tjPill{top:auto;bottom:8px;}
@@ -540,8 +540,8 @@ body.dark-mode .pageSideLine.side-left::before{background:linear-gradient(to rig
 #floatingFrameBar{--fbFrameW:2.5px;--fbFrameC:#8C6414;
   /* the four frames look like slightly raised buttons: a lighter shade of
      the bar's own gold, with a small shadow attached on the right and bottom */
-  --fbFrameBg:linear-gradient(180deg,#FFF5D2,#F1DC98);--fbFrameShadow:1.5px 1.5px 1.5px rgba(70,45,5,.45);}
-body.dark-mode #floatingFrameBar{--fbFrameC:#F2CC5C;--fbFrameBg:linear-gradient(180deg,#977A3C,#7A6128);--fbFrameShadow:1.5px 1.5px 1.5px rgba(0,0,0,.6);}
+  --fbFrameBg:linear-gradient(180deg,#FFF5D2,#F1DC98);--fbFrameShadow:none;}
+body.dark-mode #floatingFrameBar{--fbFrameC:#F2CC5C;--fbFrameBg:linear-gradient(180deg,#977A3C,#7A6128);--fbFrameShadow:none;}
 #floatingFrameBar .fbJuz,#floatingFrameBar .fbHizb,#floatingFrameBar .fbNums,#floatingFrameBar .fbCircleSlot{background:var(--fbFrameBg);box-shadow:var(--fbFrameShadow);}
 #floatingFrameBar .frame-bar{margin-top:2px;margin-bottom:2px;background:linear-gradient(180deg,#E7C766,#F6E7B4 50%,#E7C766);
   /* Pinned to the same height as the bottom toolbar (--floatBarH), instead
@@ -670,7 +670,7 @@ body.dark-mode.mushaf-khatma #floatingFrameBar .fbNums{background:linear-gradien
 .fbNameGroup{display:flex;align-items:center;font-family:'QuranHafs',serif;font-size:26px;color:#0E4433;font-weight:700;white-space:nowrap;flex-shrink:0;}
 body.dark-mode .fbNameGroup{color:#EFE8D6;}
 .fbNameGroup .surah-bracket{font-family:'Amiri',serif;font-size:1.25em;line-height:1;vertical-align:middle;flex-shrink:0;}
-#floatingFrameBar .fbNameGroup .surah-bracket{font-size:0;width:2px;box-sizing:border-box;border:0;visibility:hidden;}
+#floatingFrameBar .fbNameGroup .surah-bracket{font-size:0;width:0;box-sizing:border-box;border:0;visibility:hidden;}
 #floatingFrameBar .fbNameGroup .surah-bracket:first-child{border-left:none;border-radius:0 3px 3px 0;}
 #floatingFrameBar .fbNameGroup .surah-bracket:last-child{border-right:none;border-radius:3px 0 0 3px;}
 .fbNameGroup .frame-num{font-size:1em;font-family:sans-serif;display:inline-block;text-align:center;flex-shrink:0;}
@@ -691,7 +691,11 @@ body.dark-mode .fbNameGroup{color:#EFE8D6;}
 #floatingFrameBar .fbNameZone{position:relative;justify-content:center;}
 #floatingFrameBar .fbNameZone{cursor:pointer;-webkit-tap-highlight-color:transparent;}
 #floatingFrameBar .fbNameZone:active{opacity:.7;}
-#floatingFrameBar .fbNameZone .fbNameText{display:block;text-align:center;line-height:1;font-weight:700;-webkit-text-stroke:.045em currentColor;paint-order:stroke fill;}
+#floatingFrameBar .fbNameZone .fbNameText{display:block;text-align:center;line-height:1.05;font-family:'Amiri',serif;font-weight:700;}
+.fbNameLabel{display:none;}
+#floatingFrameBar .fbNameZone{flex-direction:column;justify-content:flex-end;}
+#floatingFrameBar .fbNameZone .fbNameLabel{display:block;text-align:center;font-family:'Amiri',serif;font-weight:700;font-size:.82em;line-height:1.05;}
+#floatingFrameBar .fbNameZone .fbNameText{padding-bottom:.08em;}
 .fbNameGroup .surah-place-icon{vertical-align:middle;line-height:1;display:inline-flex;flex-shrink:0;}
 .fbNameGroup .surah-place-icon img{height:0.95em;width:auto;vertical-align:middle;display:block;}
 /* between the two boxes: the Kaaba / Green Dome at the top (level with the
@@ -715,7 +719,7 @@ body.dark-mode .fbNameGroup .surah-place-icon-kaaba{background:#EFE8D6;border-ra
 /* the ribbon: as tall as the page-number circle, broad and short */
 .bookmarkBtn::before{content:'';position:absolute;left:7px;right:7px;top:0;bottom:0;background:#0E4433;border-radius:3.5px 3.5px 0 0;clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);pointer-events:none;}
 /* its box exactly like the page-number circle's */
-#floatingFrameBar .fbBookmarkSlot{right:1.5px;padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;background:var(--fbFrameBg);box-shadow:var(--fbFrameShadow);}
+#floatingFrameBar .fbBookmarkSlot{right:2.5px;padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;background:var(--fbFrameBg);box-shadow:var(--fbFrameShadow);}
 .frame-bar .side-slot:empty{visibility:hidden;}
 /* The inner golden frame is gone by request - .pageLinesX now just
    provides a small amount of internal breathing room, not a second
@@ -781,7 +785,7 @@ body.dark-mode{--hlSky:#2E5B73;--hlSkyEdge:rgba(79,179,240,.6);--hlTapEdge:rgba(
 .ayah-seg.reciting-highlight,.qbsm.reciting-highlight,.cbsm.reciting-highlight,.ayah-seg.reciting-highlight+.ayah-gap,
 .ayah-seg.tap-highlight,.ayah-seg.tap-highlight+.ayah-gap{-webkit-box-decoration-break:clone;box-decoration-break:clone;} /* light enough that the green words stay clear on it */
 ::highlight(wbw){background-color:var(--hlSky);}
-#floatingFrameBar .fbCircleSlot{left:1.5px;cursor:pointer;-webkit-tap-highlight-color:transparent;padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;}
+#floatingFrameBar .fbCircleSlot{left:2.5px;cursor:pointer;-webkit-tap-highlight-color:transparent;padding:1.5px;border:var(--fbFrameW) solid var(--fbFrameC);border-radius:7px;line-height:0;}
 body.wbw-on #floatingFrameBar .fbCircleSlot{background:#2F7FD0;border-color:#2F7FD0;}
 #floatingFrameBar .fbNameGroup{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 .search-match-highlight{background:#FFD54F99;border-radius:2px;transition:background 1s ease-out;}
@@ -28065,7 +28069,7 @@ function buildFrameBarHTML(n, content, extraSurahClass) {
       '<span class="fbJuz' + (sid > 1 ? '' : ' fb-no-nav') + '" data-nav-surah="' + (sid > 1 ? sid - 1 : '') + '" aria-label="بداية السورة السابقة"><span class="fbNavArrow fbNavArrow-r" aria-hidden="true"></span><span class="fbNavRow"><span class="fbNavLabel">' + juzLabel + '</span><span class="frame-num fbNum-juz">' + toArabicDigits(content.juz) + '</span></span></span>' +
       '<span class="fbNameGroup ' + surahClass + '" data-surah="' + (sid || '') + '">' +
         '<span class="surah-bracket">[</span>' +
-        '<span class="fbNameZone" role="button" aria-label="استماع السورة"><span class="fbNameText">' + escapeHtml(name) + '</span></span>' +
+        '<span class="fbNameZone" role="button" aria-label="استماع السورة"><span class="fbNameLabel">سورة</span><span class="fbNameText">' + escapeHtml(name) + '</span></span>' +
         '<span class="' + iconClass + '"><img src="' + iconSrc + '" alt="' + iconAlt + '"><span class="fbMushafMark" aria-hidden="true"></span></span>' +
         // order : count - a tap switches between العام and الختمة
         '<span class="fbNums" role="button" aria-label="التبديل بين الصفحة العامة وصفحة الختمة">' +
@@ -28430,6 +28434,11 @@ function portraitBarScale() {
   const v = parseFloat(store.get('fb-pscale'));
   return v > 0 ? v : 1;
 }
+// the quarter mark's box: a little narrower than the from/to box
+const RUB_W_K = 0.9;
+// the space between every two boxes of the gold bar, and between the end
+// boxes and the bar's edges: just enough for the bar to show between them
+const FB_GAP_PX = 2.5;
 function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
   scaleMul = scaleMul || 1; depth = depth || 0; numMul = numMul || 1;
   if (!depth) { try { syncAamMark(); } catch (e) { /* keep the default */ } }
@@ -28469,6 +28478,7 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
   [juzNum, hizbNum, orderNum, countNum, nameText].forEach((el) => { if (el) el.style.fontSize = ''; });
   [nameGroup.querySelector('.fbNums'), juz, hizb].forEach((el) => { if (el) el.style.minWidth = ''; });
   [fromTo, orderNum, countNum, nameZone, nameText, juzNum, hizbNum, rubNum].forEach((el) => { if (el) el.style.minWidth = ''; });
+  if (nameZone) { nameZone.style.maxWidth = ''; const lab0 = nameZone.querySelector('.fbNameLabel'); if (lab0) lab0.style.fontSize = ''; }
   bookmarkSlot.style.right = ''; circleSlot.style.left = '';
   const endInset = parseFloat(getComputedStyle(bookmarkSlot).right) || 0;   // the end boxes' own distance from the bar's edge
   fromTo.style.lineHeight = '';
@@ -28490,7 +28500,7 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
   const rubMark = rub.querySelector('.fbRubMark');
   const syncRubWidth = () => {
     if (!rubMark || !boxH) return;
-    const w = localRect(fromTo).width;
+    const w = localRect(fromTo).width * RUB_W_K;
     rubMark.innerHTML = rubMarkSvgOf(+rub.dataset.q || 1, 15 * w / boxH);
     const sv = rubMark.querySelector('svg');
     if (sv) { sv.style.width = w + 'px'; sv.style.height = boxH + 'px'; }
@@ -28596,19 +28606,23 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
   const baseOuterLeft = Math.max(0, localRect(circleSlot).right - contentLeft);    // circle's own footprint, no gap yet
 
   function applyGaps(scale) {
-    const px = (mm) => mm * MM_PX * scale;
-    fromTo.style.marginLeft = px(GAP_MM.fromToJuz) + 'px';
-    juz.style.marginLeft = px(GAP_MM.juzRB) + 'px';
-    if (rightBracket) rightBracket.style.marginLeft = px(GAP_MM.rbOrder) + 'px';
+    const mmpx = (mm) => mm * MM_PX * scale;
+    // upright: every space between two boxes (and at the two ends) is the
+    // same small FB_GAP_PX (the hidden brackets take none); turned: as before
+    const box = !landscapeMode;
+    const px = (mm, key) => (box && key ? (key === 'juzRB' || key === 'lbHizb' ? 0 : FB_GAP_PX) : mmpx(mm));
+    fromTo.style.marginLeft = px(GAP_MM.fromToJuz, 'fromToJuz') + 'px';
+    juz.style.marginLeft = px(GAP_MM.juzRB, 'juzRB') + 'px';
+    if (rightBracket) rightBracket.style.marginLeft = px(GAP_MM.rbOrder, 'rbOrder') + 'px';
     if (icon) icon.style.marginLeft = px(GAP_MM.iconCount) + 'px';
     if (nameZone) nameZone.style.marginLeft = px(GAP_MM.nameIcon) + 'px';
     const numsBox = nameGroup.querySelector('.fbNums');
-    if (numsBox) numsBox.style.marginLeft = px(GAP_MM.countLB) + 'px';
-    else if (countNum) countNum.style.marginLeft = px(GAP_MM.countLB) + 'px';
-    nameGroup.style.marginLeft = px(GAP_MM.lbHizb) + 'px';
-    hizb.style.marginLeft = px(GAP_MM.hizbRub) + 'px';
-    const outerRight = baseOuterRight + px(GAP_MM.bmFromTo);
-    const outerLeft = baseOuterLeft + px(GAP_MM.rubCircle);
+    if (numsBox) numsBox.style.marginLeft = px(GAP_MM.countLB, 'countLB') + 'px';
+    else if (countNum) countNum.style.marginLeft = px(GAP_MM.countLB, 'countLB') + 'px';
+    nameGroup.style.marginLeft = px(GAP_MM.lbHizb, 'lbHizb') + 'px';
+    hizb.style.marginLeft = px(GAP_MM.hizbRub, 'hizbRub') + 'px';
+    const outerRight = baseOuterRight + px(GAP_MM.bmFromTo, 'bmFromTo');
+    const outerLeft = baseOuterLeft + px(GAP_MM.rubCircle, 'rubCircle');
     middle.style.marginRight = outerRight + 'px';
     middle.style.marginLeft = outerLeft + 'px';
     return { outerRight, outerLeft };
@@ -28760,6 +28774,45 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
     circleSlot.style.left = (endInset + half) + 'px';
   }
 
+  // ---- upright: the spaces all alike, the name's box takes what is left ----
+  if (!landscapeMode) {
+    bookmarkSlot.style.right = ''; circleSlot.style.left = '';
+    const bR0 = localRect(barEl);
+    const bmE = localRect(bookmarkSlot).left, ccE = localRect(circleSlot).right;
+    const mg = (el) => parseFloat(el.style.marginLeft) || 0;
+    const need = measureMiddleNaturalWidth() + mg(fromTo) + mg(juz) + mg(nameGroup) + mg(hizb);
+    const room = bmE - ccE - 2 * FB_GAP_PX;
+    if (need > room + 0.5 && depth < 22) {
+      const k = (room / need) * 0.997;
+      if (scaleMul * k >= 0.6 && depth < 14) fitFloatingFrameBar(bar, scaleMul * k, depth + 1, numMul);
+      else fitFloatingFrameBar(bar, Math.max(0.6, scaleMul * (depth < 14 ? k : 1)), depth + 1, numMul * 0.96);
+      return;
+    }
+    if (nameZone && room - need > 0.5) nameZone.style.minWidth = (localRect(nameZone).width + (room - need)) + 'px';
+    // the name (and «سورة» over it) as large as its box allows, up to the page number's size
+    if (nameZone && nameText) {
+      const zw = localRect(nameZone).width;
+      nameZone.style.minWidth = zw + 'px'; nameZone.style.maxWidth = zw + 'px';
+      nameText.style.minWidth = '';
+      const zc = getComputedStyle(nameZone);
+      const innerW = zw - parseFloat(zc.borderLeftWidth) - parseFloat(zc.borderRightWidth) - parseFloat(zc.paddingLeft) - parseFloat(zc.paddingRight) - 4;
+      const innerH = (boxH || localRect(nameZone).height) - parseFloat(zc.borderTopWidth) - parseFloat(zc.borderBottomWidth) - 2;
+      const f0 = parseFloat(getComputedStyle(nameText).fontSize) || 14;
+      const tw = nameText.scrollWidth || 1;
+      const pageNumEl = circleSlot.querySelector('.side-slot');
+      const pagePx = (pageNumEl ? parseFloat(getComputedStyle(pageNumEl).fontSize) : 19) * (parseFloat(circleSlot.style.zoom) || 1);
+      const f = Math.max(8, Math.min(pagePx, f0 * innerW / tw, innerH / 2.05));
+      nameText.style.fontSize = f + 'px';
+      const lab = nameZone.querySelector('.fbNameLabel');
+      if (lab) lab.style.fontSize = (f * 0.85) + 'px';
+    }
+    const crE = bR0.right - parseFloat(barCs.borderRightWidth) - parseFloat(barCs.paddingRight);
+    const clE = bR0.left + parseFloat(barCs.borderLeftWidth) + parseFloat(barCs.paddingLeft);
+    middle.style.marginRight = ((crE - bmE) + FB_GAP_PX) + 'px';
+    middle.style.marginLeft = ((ccE - clE) + FB_GAP_PX) + 'px';
+    placeNavArrows(bar);
+    return;
+  }
   // ---- surah brackets exactly at the bar's centre (reader's request) ----
   // The parts on either side of the brackets differ in width (bookmark +
   // من/إلى + ج on the right, ح + ر + page circle on the left), so the fixed
@@ -28841,7 +28894,7 @@ function placeNavArrows(bar) {
   }
   const rub = bar.querySelector('.fbRub'), rubMark = rub && rub.querySelector('.fbRubMark');
   if (rubMark && fromTo) {
-    const w = localRect(fromTo).width;
+    const w = localRect(fromTo).width * RUB_W_K;
     rubMark.innerHTML = rubMarkSvgOf(+rub.dataset.q || 1, 15 * w / h);
     const sv = rubMark.querySelector('svg');
     if (sv) { sv.style.width = w + 'px'; sv.style.height = h + 'px'; }
@@ -37008,7 +37061,7 @@ function renderGuideTab() {
     ]},
     { title: '٣. الشريط الذهبي', items: [
       { i: ['gold'], t: 'يبيّن موضعك في المصحف، ويتحدّث تلقائياً أثناء القراءة والتمرير. ومن اليمين إلى اليسار:' },
-      { i: ['g_bookmark'], t: '<b>علامة الحفظ</b>: النقر عليها يحفظ الصفحة الظاهرة في «المحفوظات». والضغط المطوّل على إطارها (نصف ثانية) يفعّل <b>تصحيح القراءة</b> أو يوقفه، ويتلوّن ما بين العلامة وإطارها بالأحمر ما دام مفعّلاً.<br><b>تصحيح القراءة</b> (تجريبي): بعد تفعيله انقر الآية التي تبدأ منها ثم اقرأ في المصحف كعادتك، فيستمع التطبيق ويتابعك آية بعد آية، ويضع خطاً أحمر تحت الكلمة التي في قراءتها خطأ، وما لم يتبيّنه يُعدّ صحيحاً. ويُنظر فيه إلى ما تصح به القراءة فقط: مخارج الحروف (حرف مبدل أو ساقط أو زائد، أو كلمة متروكة)، والحركات، والسكون والشدة، والإدغام والإقلاب؛ ولا يُنظر إلى المدود والغنة والإخفاء والقلقلة. والنقر على الكلمة الحمراء يُظهر مربعاً فيه بيان الخطأ، وكل نقرة عليها والمربع ظاهر تُقرأ فيها الكلمة بصوت القارئ المحدد، ويختفي المربع بزر الرجوع. والنقر على آية أخرى يبدأ المتابعة منها. ويحتاج أول مرة إلى تحميل نموذج الاستماع (نحو ٢٦ ميغابايت)، ثم يعمل على الهاتف نفسه. وهو نموذج ذكاء اصطناعي قد يخطئ، فهو للإعانة فقط، وليس بديلاً عن معلّم مُتقن.' },
+      { i: ['g_bookmark'], t: '<b>علامة الحفظ</b>: النقر عليها يحفظ الصفحة الظاهرة في «المحفوظات». والضغط المطوّل على إطارها (نصف ثانية) يفعّل <b>تصحيح القراءة</b> أو يوقفه، ويتلوّن ما بين العلامة وإطارها بالأحمر ما دام مفعّلاً.<br><b>تصحيح القراءة</b> (تجريبي): بعد تفعيله انقر الآية التي تبدأ منها ثم اقرأ في المصحف كعادتك، فيستمع التطبيق ويتابعك آية بعد آية، ويضع خطاً أحمر تحت الكلمة التي في قراءتها خطأ، وما لم يتبيّنه يُعدّ صحيحاً. ويُنظر فيه إلى ما تصح به القراءة فقط: مخارج الحروف (حرف مبدل أو ساقط أو زائد، أو كلمة متروكة)، والحركات، والسكون والشدة، والإدغام والإقلاب، وتفخيم اللام وترقيقها (اللام مرققة دائماً إلا لام لفظ الجلالة بعد فتح أو ضم، أو إذا بُدئ به الكلام فتُفخّم)؛ ولا يُنظر إلى المدود والغنة والإخفاء والقلقلة. وتدخل البسملة في أوائل السور، ويمكن البدء منها بالنقر عليها. ويُحكم على كل مقطع بعد الوقفة التي تليه مباشرة ولو كان كلمة واحدة. والنقر على الكلمة الحمراء يُظهر مربعاً فيه بيان الخطأ، وكل نقرة عليها والمربع ظاهر تُقرأ فيها الكلمة بصوت القارئ المحدد، ويختفي المربع بزر الرجوع. والنقر على آية أخرى يبدأ المتابعة منها. ويحتاج أول مرة إلى تحميل نموذج الاستماع (نحو ٢٦ ميغابايت)، ثم يعمل على الهاتف نفسه. وهو نموذج ذكاء اصطناعي قد يخطئ، فهو للإعانة فقط، وليس بديلاً عن معلّم مُتقن.' },
       { i: ['g_fromto'], t: '<b>من … إلى …</b>: رقم الصفحة التي تبدأ فيها السورة الظاهرة، ورقم الصفحة التي تنتهي فيها، بحجم رقم الصفحة وسُمكه.' },
       { i: ['g_juz'], t: '<b>إطار الجزء (ج)</b>: رقم الجزء، بحجم رقم الصفحة وسُمكه (وكذلك إطار الحزب). وله وظيفة ثانية: النقر عليه (وفوقه سهم يشير إلى اليمين) ينقل إلى <b>بداية السورة السابقة</b>.' },
       { i: ['g_name', 'g_name_on'], t: '<b>إطار اسم السورة</b>: اسم السورة الظاهرة. والنقر عليه يُظهر <b>شريط استماع السورة</b> (الفقرة ٤) ويتلوّن الإطار بالأحمر الفاتح ما دام الشريط ظاهراً، والنقر عليه مرة أخرى يوقف التلاوة ويُخفي الشريط.' },
@@ -37016,7 +37069,7 @@ function renderGuideTab() {
       { i: ['g_nums', 'g_nums_kh'], t: '<b>إطار الرقمين</b>: ترتيب السورة في المصحف (يميناً) وعدد آياتها (يساراً)، بحجم رقم الصفحة وسُمكه، ويأخذ كل رقم قدر حاجته فيتحرك الخط الفاصل بينهما. ولونه يبيّن الصفحة المفتوحة: أخضر فاتح في الصفحة العامة، وبنفسجي فاتح في صفحة الختمة. والنقر عليه <b>ينقل بين الصفحتين</b>، وكل منهما تعود إلى موضعها الذي تُركت فيه.' },
       { i: ['g_hizb'], t: '<b>إطار الحزب (ح)</b>: رقم الحزب. والنقر عليه (وفوقه سهم يشير إلى اليسار) ينقل إلى <b>بداية السورة اللاحقة</b>.' },
       { i: ['g_rub'], t: '<b>الربع (ر)</b>: رقم الربع في الحزب (من ١ إلى ٤).' },
-      { i: ['g_circle', 'g_circle_on'], t: '<b>دائرة رقم الصفحة</b>: رقم الصفحة الظاهرة. والنقر عليها يفعّل <b>قراءة الكلمات بالنقر</b> أو يوقفها، ويتلوّن إطارها بالأزرق ما دامت مفعّلة.' },
+      { i: ['g_circle', 'g_circle_on'], t: '<b>دائرة رقم الصفحة</b>: رقم الصفحة الظاهرة. (والمسافات بين إطارات الشريط الذهبي متساوية وصغيرة، وفي إطار اسم السورة كلمة «سورة» فوق اسمها.) والنقر عليها يفعّل <b>قراءة الكلمات بالنقر</b> أو يوقفها، ويتلوّن إطارها بالأزرق ما دامت مفعّلة.' },
       'في العرض الأفقي تُكتب الكلمات كاملة: جزء، حزب، ربع.',
     ]},
     { title: '٤. صفحة النص القرآني', items: [
@@ -39935,7 +39988,33 @@ function headerDatesFitPass(boxZoom) {
     clockEl.style.marginLeft = 'auto';
     dayNameEl.style.width = 'max-content';
     dayNameEl.style.marginLeft = 'auto';
+    dayNameEl.style.transform = '';
     const cw = clockEl.getBoundingClientRect().width;
+    // the day's name is lengthened with kashida between its joined letters
+    // (none after a non-joining letter, none in lam-alef), spread over its
+    // joints, to the clock's width; only the last sliver is a slight stretch
+    const word = dayNameEl.textContent.replace(/\u0640/g, '');
+    const NOJOIN = 'اأإآدذرزوؤةء';
+    const joints = [];
+    for (let i = 0; i < word.length - 1; i++) {
+      const a = word[i], b = word[i + 1];
+      if (NOJOIN.includes(a) || !/[\u0621-\u064A]/.test(b)) continue;
+      if (a === 'ل' && /[اأإآ]/.test(b)) continue;
+      joints.push(i);
+    }
+    const build = (n) => {
+      if (!joints.length || n <= 0) return word;
+      const per = joints.map((_, k) => Math.floor(n / joints.length) + (k < n % joints.length ? 1 : 0));
+      let out = '';
+      for (let i = 0; i < word.length; i++) { out += word[i]; const k = joints.indexOf(i); if (k >= 0) out += '\u0640'.repeat(per[k]); }
+      return out;
+    };
+    let n = 0;
+    dayNameEl.textContent = word;
+    while (joints.length && n < 40 && dayNameEl.getBoundingClientRect().width < cw - 0.5) {
+      n++; dayNameEl.textContent = build(n);
+      if (dayNameEl.getBoundingClientRect().width > cw + 0.5) { n--; dayNameEl.textContent = build(n); break; }
+    }
     const dw = dayNameEl.getBoundingClientRect().width;
     if (cw > 0 && dw > 0) {
       dayNameEl.style.transformOrigin = 'right center';
