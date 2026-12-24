@@ -28691,6 +28691,9 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
         const num = el.querySelector('.frame-num');
         if (num) num.style.minWidth = (measureDigitWidth(num) * 2 + 1) + 'px';
       });
+      // the surah's order and ayah count too, each as wide as its own
+      // digits (the line between them goes where they leave it)
+      [orderNum, countNum].forEach((el) => { if (el) { el.style.fontSize = pagePx + 'px'; el.style.fontWeight = pageW; el.style.minWidth = '0px'; } });
     }
   }
   applyGaps(scale); // reapply every gap (and the two outer margins) at the final solved scale
@@ -28779,12 +28782,12 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
   const minL = hizb.offsetWidth + rub.offsetWidth + groupExtraL + gpx(GAP_MM.lbHizb) + gpx(GAP_MM.hizbRub) + gpx(GAP_MM.rubCircle);
   const halfR = bmEdge - cx, halfL = cx - ccEdge; // room from the centre to each end
   const spareR = halfR - G / 2 - minR, spareL = halfL - G / 2 - minL;
-  if ((spareR < -0.5 || spareL < -0.5) && depth < 16) {
-    // the rest of the bar shrinks first (down to 72%); past that the
+  if ((spareR < -0.5 || spareL < -0.5) && depth < 22) {
+    // the rest of the bar shrinks first (down to 60%); past that the
     // numbers in the page number's size give way a little at a time
     const k = Math.min(halfR / (minR + G / 2), halfL / (minL + G / 2)) * 0.997;
-    if (scaleMul * k >= 0.72 && depth < 8) fitFloatingFrameBar(bar, scaleMul * k, depth + 1, numMul);
-    else fitFloatingFrameBar(bar, Math.max(0.72, scaleMul * (depth < 8 ? k : 1)), depth + 1, numMul * 0.96);
+    if (scaleMul * k >= 0.6 && depth < 14) fitFloatingFrameBar(bar, scaleMul * k, depth + 1, numMul);
+    else fitFloatingFrameBar(bar, Math.max(0.6, scaleMul * (depth < 14 ? k : 1)), depth + 1, numMul * 0.96);
     return;
   }
   const common = Math.max(0, Math.min(spareR, spareL));
@@ -29691,6 +29694,7 @@ function initFreeSwipe() {
     if (freeTouchOnControl) return;
     if (e.touches.length !== 1 || isNativelyZoomed()) { freeTouchStartX = null; return; }
     cancelDragMomentum();
+    freeFingerDown = true;
     // a moving auto-scroll keeps moving under a tap; it is paused only once
     // the finger is seen to drag, stroke or turn the page
     freeWasAutoScrollingBeforeTouch = freeAutoScrolling;
@@ -29750,6 +29754,7 @@ function initFreeSwipe() {
     }
   }, { passive: false });
   wrap.addEventListener('touchend', (e) => {
+    freeFingerDown = false;
     if (freeTouchOnControl) { freeTouchOnControl = false; return; }
     if (freeTouchStartX === null) { catchUpFreeWindow(); return; }
     const was = freeWasAutoScrollingBeforeTouch;
@@ -29773,7 +29778,7 @@ function initFreeSwipe() {
       if (swipeState) swipeEnd(dx);
       if (was) { freeTapPaused = false; pauseFreeAutoScroll(); }   // a page turn stops it (a new slanting stroke starts it)
     } else if (freeSwipeAxis === 'y') {
-      if (!segHoldsDrag()) startDragMomentum(wrap, dragVelocity(vel));
+      if (!segHoldsDrag()) startDragMomentum(wrap, dragVelocity(vel), () => setTimeout(maybeSnapFree, 30));
       // scrolling on by hand (finger up) does not stop it; back (finger down) holds it a second
       const pe = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
       if (was) scheduleFreeAutoScrollResume(pe.y - freeTouchStartY > 0 ? 1150 : 150);
@@ -29801,6 +29806,7 @@ function initFreeSwipe() {
     catchUpFreeWindow();
   });
   wrap.addEventListener('touchcancel', () => {
+    freeFingerDown = false;
     if (diagStroke) diagEnd();
     if (freeWasAutoScrollingBeforeTouch && !freeAutoScrolling) startFreeAutoScroll();
     freeTouchStartX = null; freeSwipeAxis = null; freeWasAutoScrollingBeforeTouch = false;
@@ -30927,16 +30933,18 @@ function dragVelocity(samples) {
   const dt = b.t - a.t;
   return dt > 0 ? (b.y - a.y) / dt : 0;   // px/ms
 }
-function startDragMomentum(wrap, v) {
+let freeFingerDown = false;
+// (done: called once the text has stopped - a page near its place settles)
+function startDragMomentum(wrap, v, done) {
   cancelDragMomentum();
-  if (Math.abs(v) < 0.05) return;
+  if (Math.abs(v) < 0.05) { if (done) done(); return; }
   let last = performance.now();
   const step = (now) => {
     const dt = Math.min(40, now - last); last = now;
-    if (Math.abs(v) < 0.02) { dragMomentumRaf = null; return; }
+    if (Math.abs(v) < 0.02) { dragMomentumRaf = null; if (done) done(); return; }
     const before = wrap.scrollTop;
     wrap.scrollTop = before - v * dt;
-    if (Math.abs(wrap.scrollTop - before) < 0.1 && Math.abs(v * dt) >= 1) { dragMomentumRaf = null; return; }   // reached an end
+    if (Math.abs(wrap.scrollTop - before) < 0.1 && Math.abs(v * dt) >= 1) { dragMomentumRaf = null; if (done) done(); return; }   // reached an end
     v *= Math.pow(0.95, dt / 16);
     dragMomentumRaf = requestAnimationFrame(step);
   };
@@ -33840,6 +33848,16 @@ function collectSegBoundaries() {
     const atTop = !firstSeg || !!(h.compareDocumentPosition(firstSeg) & Node.DOCUMENT_POSITION_FOLLOWING);
     const sid = parseInt(h.dataset.surah, 10);
     add(page, atTop, atTop ? pageTop : hy, pageTop, sid, null);
+    // free layout, a surah from the top of its page: the stop may show half
+    // the space to the page before, as a page settles anywhere else
+    if (atTop && layoutMode === 'free') {
+      const pv = pageEl.previousElementSibling;
+      if (pv && pv.classList.contains('page-frame')) {
+        const pvTop = yInWrap(pv, wrap);
+        const g = pvTop === null ? 0 : pageTop - (pvTop + pv.offsetHeight);
+        if (g > 0 && g < 60) map['p' + page].half = g / 2;
+      }
+    }
     hdrKey[sid] = atTop ? 'p' + page : 'y' + Math.round(hy);
   });
   for (let j = 1; j <= 30; j++) {
@@ -33870,7 +33888,7 @@ function collectSegBoundaries() {
   list.forEach((b) => { b.id = b.s ? 's' + b.s : 'j' + b.j; });
   return list;
 }
-function segLimMin(b) { return b.atTop ? b.pageTop : (segPageFit() ? b.pageTop : (b.yTop != null ? b.yTop : b.y)); }
+function segLimMin(b) { return b.atTop ? b.pageTop - (b.half || 0) : (segPageFit() ? b.pageTop : (b.yTop != null ? b.yTop : b.y)); }
 function segLimMax(b, wrap) {
   if (segPageFit()) return b.atTop ? b.pageTop - boundSlotH : b.pageTop;
   // stop where the end sits just above the room the boxes will take, so
@@ -35729,27 +35747,40 @@ function maybeSnapBound() {
   wrap.scrollTo({ top: segClampTarget(target), behavior: 'smooth' });
   setTimeout(() => { snapping = false; }, 450);
 }
-function freeSnapThreshold() { return (typeof freeFontPx === 'number' ? freeFontPx * 1.0 : 24) + 16; }
+// Free layout: stopped by hand with a page's edge near the screen's edge -
+// hidden, or showing beyond it, by up to half a line - that edge eases
+// onto the screen's edge, half the space to the page before (or after)
+// showing beyond it. (The standard layout's pages settle into the middle
+// of the screen instead: maybeSnapBound.)
+function freeSnapThreshold() {
+  const fp = typeof freeFontPx === 'number' ? freeFontPx : 24;
+  return fp * 2.0 * 0.5 + 12;     // half a line (the free text's line is about twice its type) and the space between pages
+}
 function maybeSnapFree() {
   if (freeTopRestoring) return; // the opening line is being put back exactly
-  if (layoutMode !== 'free' || (typeof freeAutoScrolling !== 'undefined' && freeAutoScrolling) || swipeState) return;
+  if (layoutMode !== 'free' || (typeof freeAutoScrolling !== 'undefined' && freeAutoScrolling) || swipeState || freeFingerDown || dragMomentumRaf) return;
   const wrap = document.getElementById('freeScrollWrap');
   const cont = document.getElementById('freePagesContainer');
   if (!wrap || !cont) return;
   const T = freeSnapThreshold();
-  const top = wrap.scrollTop, bottom = top + wrap.clientHeight;
+  const top = wrap.scrollTop, V = wrap.clientHeight, bottom = top + V;
+  const frames = [...cont.querySelectorAll('.page-frame')];
   let best = null;
-  for (const fr of cont.querySelectorAll('.page-frame')) {
-    const fTop = fr.offsetTop - 4, fBot = fr.offsetTop + fr.offsetHeight + 4;
-    if (fBot < top - T || fTop > bottom + T) continue;
-    const dTop = fTop - top;     // page start near the top edge
-    const dBot = fBot - bottom;  // page end near the bottom edge
-    if (Math.abs(dTop) > 0.5 && Math.abs(dTop) <= T && (!best || Math.abs(dTop) < Math.abs(best))) best = dTop;
-    if (Math.abs(dBot) > 0.5 && Math.abs(dBot) <= T && (!best || Math.abs(dBot) < Math.abs(best))) best = dBot;
-  }
+  frames.forEach((fr, i) => {
+    const fTop = fr.offsetTop, fBot = fr.offsetTop + fr.offsetHeight;
+    if (fBot < top - T || fTop > bottom + T) return;
+    const prev = frames[i - 1], next = frames[i + 1];
+    const gapA = prev ? Math.max(0, fTop - (prev.offsetTop + prev.offsetHeight)) : 8;
+    const gapB = next ? Math.max(0, next.offsetTop - fBot) : 8;
+    const nearTop = Math.abs(fTop - gapA / 2 - top) <= T, nearBot = Math.abs(fBot + gapB / 2 - bottom) <= T;
+    if (!nearTop && !nearBot) return;
+    const target = nearTop ? fTop - gapA / 2 : fBot + gapB / 2 - V;
+    const d = target - top;
+    if (Math.abs(d) > 0.5 && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+  });
   if (best === null) return;
   snapping = true;
-  wrap.scrollTo({ top: segClampTarget(Math.max(0, top + best)), behavior: 'smooth' });
+  wrap.scrollTo({ top: segClampTarget(Math.max(0, Math.min(top + best, wrap.scrollHeight - V))), behavior: 'smooth' });
   setTimeout(() => { snapping = false; }, 450);
 }
 function scheduleSnap(fn) {
@@ -36982,7 +37013,7 @@ function renderGuideTab() {
       { i: ['g_juz'], t: '<b>إطار الجزء (ج)</b>: رقم الجزء، بحجم رقم الصفحة وسُمكه (وكذلك إطار الحزب). وله وظيفة ثانية: النقر عليه (وفوقه سهم يشير إلى اليمين) ينقل إلى <b>بداية السورة السابقة</b>.' },
       { i: ['g_name', 'g_name_on'], t: '<b>إطار اسم السورة</b>: اسم السورة الظاهرة. والنقر عليه يُظهر <b>شريط استماع السورة</b> (الفقرة ٤) ويتلوّن الإطار بالأحمر الفاتح ما دام الشريط ظاهراً، والنقر عليه مرة أخرى يوقف التلاوة ويُخفي الشريط.' },
       { i: ['g_icon', 'g_icon_madani', 'g_icon_kh'], t: '<b>الرمز وتحته اسم الصفحة</b>: الكعبة المشرفة للسورة المكية، والقبة الخضراء للمدنية. وتحت الرمز «عامة» أو «ختمة»: أيّ الصفحتين مفتوحة، الصفحة العامة أو صفحة الختمة.' },
-      { i: ['g_nums', 'g_nums_kh'], t: '<b>إطار الرقمين</b>: ترتيب السورة في المصحف (يميناً) وعدد آياتها (يساراً). ولونه يبيّن الصفحة المفتوحة: أخضر فاتح في الصفحة العامة، وبنفسجي فاتح في صفحة الختمة. والنقر عليه <b>ينقل بين الصفحتين</b>، وكل منهما تعود إلى موضعها الذي تُركت فيه.' },
+      { i: ['g_nums', 'g_nums_kh'], t: '<b>إطار الرقمين</b>: ترتيب السورة في المصحف (يميناً) وعدد آياتها (يساراً)، بحجم رقم الصفحة وسُمكه، ويأخذ كل رقم قدر حاجته فيتحرك الخط الفاصل بينهما. ولونه يبيّن الصفحة المفتوحة: أخضر فاتح في الصفحة العامة، وبنفسجي فاتح في صفحة الختمة. والنقر عليه <b>ينقل بين الصفحتين</b>، وكل منهما تعود إلى موضعها الذي تُركت فيه.' },
       { i: ['g_hizb'], t: '<b>إطار الحزب (ح)</b>: رقم الحزب. والنقر عليه (وفوقه سهم يشير إلى اليسار) ينقل إلى <b>بداية السورة اللاحقة</b>.' },
       { i: ['g_rub'], t: '<b>الربع (ر)</b>: رقم الربع في الحزب (من ١ إلى ٤).' },
       { i: ['g_circle', 'g_circle_on'], t: '<b>دائرة رقم الصفحة</b>: رقم الصفحة الظاهرة. والنقر عليها يفعّل <b>قراءة الكلمات بالنقر</b> أو يوقفها، ويتلوّن إطارها بالأزرق ما دامت مفعّلة.' },
@@ -37013,7 +37044,7 @@ function renderGuideTab() {
     { title: '٥. الشريط الأخضر السفلي', items: [
       { i: ['fab_free'], t: 'في الوضع <b>الحر</b> (يُختار من «التخطيط»)، ومن اليمين إلى اليسار:' },
       { i: ['fab_rotate'], t: '<b>تبديل الاتجاه</b>: النقرة الأولى للعرض الأفقي، والثانية للعودة إلى العمودي. والتنقّل بين الجهتين الأفقيتين بتدوير الجهاز.' },
-      { i: ['fab_scroll'], t: '<b>التمرير التلقائي</b>: يشغّله النقر على السهم في الوسط، فيصير السهم أزرق ما دام مفعّلاً، والنقر عليه مرة أخرى يلغيه. ويشغّله ويلغيه أيضاً سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه.<br>والنقر على أي موضع في الصفحة يوقف الحركة (ويبقى السهم أزرق): فإن كان على كلمة زرقاء ظهر معناها، وإن كان على كلمة سوداء أو رقم آية فُتحت نافذة الآية. وما دامت متوقفة: النقر على كلمة زرقاء يُظهر معناها، والنقر على أي موضع آخر يعيد الحركة. والسحب على كلمة لقراءتها يوقفها كذلك، وتقليب الصفحة يلغيه. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.' },
+      { i: ['fab_scroll'], t: '<b>التمرير التلقائي</b>: يشغّله النقر على السهم في الوسط، فيصير السهم أزرق ما دام مفعّلاً، والنقر عليه مرة أخرى يلغيه. ويشغّله ويلغيه أيضاً سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه.<br>والنقر على أي موضع في الصفحة يوقف الحركة (ويبقى السهم أزرق): فإن كان على كلمة زرقاء ظهر معناها، وإن كان على كلمة سوداء أو رقم آية فُتحت نافذة الآية. وما دامت متوقفة: النقر على كلمة زرقاء يُظهر معناها، والنقر على أي موضع آخر يعيد الحركة. والسحب على كلمة لقراءتها يوقفها كذلك، وتقليب الصفحة يلغيه. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.<br>وإذا توقفت الصفحة بالتمرير اليدوي وحافتها قريبة من حد شاشة النص (مخفي منها أو ظاهر بعدها إلى نصف سطر) تحرّكت إلى موضعها: في الوضع القياسي تستقر في وسط الشاشة، يظهر فوقها نصف المسافة بينها وبين الصفحة السابقة وتحتها نصف المسافة بينها وبين اللاحقة؛ وفي الوضع الحر تستقر حافتها القريبة على حد الشاشة ويظهر بعدها نصف المسافة إلى الصفحة المجاورة.' },
       { i: ['fab_scroll_recite'], t: 'وما دام شريط الاستماع ظاهراً يصير الزران لسرعة التلاوة، والرقم بالذهبي (الفقرة ٤).' },
       { i: ['fab_mic'], t: '<b>الأوامر الصوتية</b>: انقر الميكروفون وقل الأمر ثم اسكت قليلاً، فيُنفَّذ، مثل: «سورة الملك»، «جزء عشرة»، «استماع سورة يس». والأوامر كلها وأمثلتها في عنوان «أوامر صوتية».' },
       { i: ['fab_stop', 'fab_stop_off'], t: '<b>التوقف عند آخر السورة والجزء</b>: <b>الضغط المطوّل</b> عليه يفعّله (ذهبي) أو يلغيه (باهت). والنقرة العادية تذكّر بذلك فقط.' },
