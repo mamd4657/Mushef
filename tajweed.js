@@ -1112,7 +1112,8 @@
     muteUntil = Date.now() + 1200;
     try {
       if (typeof wbwStop === 'function') wbwStop();
-      wbwToken++; wbwPending = [{ surah: er.s, ayah: er.a, idx: appIdx, range: null }];
+      // (a surah's basmala is read as al-Fatiha's first ayah)
+      wbwToken++; wbwPending = [er.a === 0 ? { surah: 1, ayah: 1, idx: appIdx, range: null } : { surah: er.s, ayah: er.a, idx: appIdx, range: null }];
       wbwPlayGroup(wbwToken);
     } catch (e) { /* ignore */ }
   }
