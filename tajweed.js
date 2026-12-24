@@ -949,7 +949,11 @@
     // matches the text on the reader's own phone)
     lastMatch = place ? Math.max(0, Math.round((1 - place.cost) * 100)) : 0;
     lastHeard = h.heard;
-    if (!place || place.cost > 0.55) {
+    // a short stretch (a word or two) must match closely - a cough or a
+    // stray sound is short too and would otherwise find some word
+    const hl = sq(h.heard).length;
+    const thr = hl < 8 ? 0.2 : hl < 16 ? 0.34 : 0.5;
+    if (!place || place.cost > thr) {
       // anything else not made out is taken as read correctly, quietly
       status(''); return;
     }
@@ -962,19 +966,25 @@
     // which ayah each word of the joined reading belongs to
     const owner = [];
     place.parts.forEach((p) => { for (let k = p.from; k < p.to; k++) owner.push([p.a, k]); });
-    // only this stretch's red lines show (the last one's went when it began)
-    errors.clear(); closeBox(true);
+    // The red lines stay until put right: a word of this stretch read well
+    // loses its line, one read wrongly gets (or keeps) one; words not in
+    // this stretch keep theirs. (A cough or any other sound that isn't the
+    // text changes nothing.) The box goes with × or back, or once the last
+    // red word has been put right.
+    const hadErrors = errors.size;
     res.forEach((w, k) => {
       if (!owner[k]) return;
       if (lastForced && k === 0) return;                         // the word cut off before
       if (seg.forced && k === res.length - 1) return;            // the word cut off now
       const [a, u] = owner[k];
       const notes = w.notes.filter(keepNote);
+      const key = place.s + ':' + a + ':' + u;
       if (notes.length) {
         const sp = ref.spans[k] || [0, 0];
-        errors.set(place.s + ':' + a + ':' + u, { s: place.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
-      }
+        errors.set(key, { s: place.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
+      } else errors.delete(key);
     });
+    if (hadErrors && !errors.size && box) closeBox(true);
     lastForced = !!seg.forced;
     lastAt = { s: place.s, a: place.end.a };
     paint();
@@ -1023,8 +1033,6 @@
         } else {
           cur.push(f);
           silent = loud ? 0 : silent + 1;
-          // a new stretch begun (0.2 s of voice): the last one's red lines and its box go
-          if (!cleared && cur.length >= 25 && !appSounding()) { cleared = true; if (errors.size || box) { errors.clear(); closeBox(true); paint(); } }
           const len = cur.length * 0.02;
           // a pause of 0.36 s ends the stretch (each stretch is judged as soon
           // as it ends, even a single word); one over 24 s is cut at the next
