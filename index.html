@@ -696,8 +696,8 @@ body.dark-mode .fbNameGroup{color:#EFE8D6;}
 #floatingFrameBar .fbNameZone:active{opacity:.7;}
 #floatingFrameBar .fbNameZone .fbNameText{display:block;text-align:center;line-height:1.05;font-family:'Amiri',serif;font-weight:700;}
 .fbNameLabel{display:none;}
-#floatingFrameBar .fbNameZone{flex-direction:column;justify-content:flex-end;}
-#floatingFrameBar .fbNameZone .fbNameLabel{display:block;text-align:center;font-family:'Amiri',serif;font-weight:700;font-size:.82em;line-height:1.05;}
+#floatingFrameBar .fbNameZone{flex-direction:column;justify-content:space-between;}
+#floatingFrameBar .fbNameZone .fbNameLabel{display:block;text-align:center;font-family:sans-serif;font-weight:800;font-size:.8em;line-height:1;padding-top:1px;}
 #floatingFrameBar .fbNameZone .fbNameText{padding-bottom:.08em;}
 .fbNameGroup .surah-place-icon{vertical-align:middle;line-height:1;display:inline-flex;flex-shrink:0;}
 .fbNameGroup .surah-place-icon img{height:0.95em;width:auto;vertical-align:middle;display:block;}
@@ -28804,10 +28804,10 @@ function fitFloatingFrameBar(bar, scaleMul, depth, numMul) {
       const tw = nameText.scrollWidth || 1;
       const pageNumEl = circleSlot.querySelector('.side-slot');
       const pagePx = (pageNumEl ? parseFloat(getComputedStyle(pageNumEl).fontSize) : 19) * (parseFloat(circleSlot.style.zoom) || 1);
-      const f = Math.max(8, Math.min(pagePx, f0 * innerW / tw, innerH / 2.05));
+      const f = Math.max(8, Math.min(pagePx, f0 * innerW / tw, innerH / 2.15));   // (room for «سورة» over it, a clear space between)
       nameText.style.fontSize = f + 'px';
       const lab = nameZone.querySelector('.fbNameLabel');
-      if (lab) lab.style.fontSize = (f * 0.85) + 'px';
+      if (lab) lab.style.fontSize = (f * 0.78) + 'px';
     }
     const crE = bR0.right - parseFloat(barCs.borderRightWidth) - parseFloat(barCs.paddingRight);
     const clE = bR0.left + parseFloat(barCs.borderLeftWidth) + parseFloat(barCs.paddingLeft);
@@ -30611,15 +30611,9 @@ function handleTextTap(target) {
     return;
   }
   if (enabled && moving) {
+    // a tap anywhere on the text stops it; on a blue word its meaning shows
     scrollPause();
-    if (green) { showGharib(w); return; }
-    if (!target || !target.closest) return;
-    const found = findAyahSegAt(target);
-    if (!found) return;
-    // its number, or a word itself (not the space between words)
-    if (!target.closest('.ayahnum, .ayahnum-badge') && !tapOnWord(target)) return;
-    closeTextPopups();
-    if (setAyahTapSelection(found.surah, found.ayah)) showAyahPopup(found.surah, found.ayah);
+    if (green) showGharib(w);
     return;
   }
   if (enabled) {
@@ -36732,16 +36726,11 @@ function applySidebarBottomClearance() {
   const tabsEl = document.getElementById('indexTabs');
   if (tabsEl) tabsEl.style.paddingBottom = clearance + 'px';
 }
-// Keeps the header and the floating frame-bar visible while the index is
-// open: the sidebar (and its dimming overlay) start just below whichever of
-// the two is lowest on screen, instead of covering them from the very top.
+// Keeps the green header visible while the index is open: the sidebar
+// (and its dimming overlay) start just below it, over the gold bar.
 function applySidebarTopOffset() {
   const header = document.querySelector('header');
-  const floatBar = document.getElementById('floatingFrameBar');
-  let top = header ? header.offsetHeight : 0;
-  if (floatBar && floatBar.style.display !== 'none' && floatBar.offsetHeight) {
-    top = Math.max(top, floatingBarBottomLocalY());
-  }
+  const top = header ? header.offsetHeight : 0;
   document.documentElement.style.setProperty('--sidebarTop', Math.round(top) + 'px');
 }
 // Each sidebar title is at most two lines (its own <br>, no wrapping): if a
@@ -37100,7 +37089,7 @@ function renderGuideTab() {
     { title: '٥. الشريط الأخضر السفلي', items: [
       { i: ['fab_free'], t: 'في الوضع <b>الحر</b> (يُختار من «التخطيط»)، ومن اليمين إلى اليسار:' },
       { i: ['fab_rotate'], t: '<b>تبديل الاتجاه</b>: النقرة الأولى للعرض الأفقي، والثانية للعودة إلى العمودي. والتنقّل بين الجهتين الأفقيتين بتدوير الجهاز.' },
-      { i: ['fab_scroll'], t: '<b>التمرير التلقائي</b>: يشغّله النقر على السهم في الوسط، فيصير السهم أزرق ما دام مفعّلاً، والنقر عليه مرة أخرى يلغيه. ويشغّله ويلغيه أيضاً سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه.<br>والنقر على أي موضع في الصفحة يوقف الحركة (ويبقى السهم أزرق): فإن كان على كلمة زرقاء ظهر معناها، وإن كان على كلمة سوداء أو رقم آية فُتحت نافذة الآية. وما دامت متوقفة: النقر على كلمة زرقاء يُظهر معناها، والنقر على أي موضع آخر يعيد الحركة. والسحب على كلمة لقراءتها يوقفها كذلك، وتقليب الصفحة يلغيه. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.<br>وإذا توقفت الصفحة بالتمرير اليدوي وحافتها قريبة من حد شاشة النص (مخفي منها أو ظاهر بعدها إلى نصف سطر) تحرّكت إلى موضعها: في الوضع القياسي تستقر في وسط الشاشة، يظهر فوقها نصف المسافة بينها وبين الصفحة السابقة وتحتها نصف المسافة بينها وبين اللاحقة؛ وفي الوضع الحر تستقر حافتها القريبة على حد الشاشة ويظهر بعدها نصف المسافة إلى الصفحة المجاورة.' },
+      { i: ['fab_scroll'], t: '<b>التمرير التلقائي</b>: يشغّله النقر على السهم في الوسط، فيصير السهم أزرق ما دام مفعّلاً، والنقر عليه مرة أخرى يلغيه. ويشغّله ويلغيه أيضاً سحب الإصبع سحبة مائلة نحو الأعلى (إلى اليمين أو اليسار) من أي موضع في الشاشة. والرقم تحت السهم سرعة التمرير، و(−) يبطئه و(+) يسرّعه.<br>والنقر على أي موضع في الصفحة (كلمة سوداء، أو رقم آية، أو علامة، أو فراغ) يوقف الحركة ويبقى السهم أزرق، وإن كان على كلمة زرقاء ظهر معناها أيضاً. ونافذة الآية تُفتح بالنقر على الكلمة السوداء أو رقم الآية حين لا يكون التمرير التلقائي مفعّلاً. وما دامت متوقفة: النقر على كلمة زرقاء يُظهر معناها، والنقر على أي موضع آخر يعيد الحركة. والسحب على كلمة لقراءتها يوقفها كذلك، وتقليب الصفحة يلغيه. والسحب للأعلى باليد لا يوقفه، والسحب للأسفل يوقفه ثانية ثم يعود.<br>والسحبة نحو أعلى اليمين أو أعلى اليسار للتمرير التلقائي، ونحو أسفل اليمين أو أسفل اليسار لقراءة الكلمة، والسحب الأفقي لتقليب الصفحة، والعمودي للتمرير اليدوي.<br>وإذا توقفت الصفحة بالتمرير اليدوي وحافتها قريبة من حد شاشة النص (مخفي منها أو ظاهر بعدها إلى نصف سطر) تحرّكت إلى موضعها: في الوضع القياسي تستقر في وسط الشاشة، يظهر فوقها نصف المسافة بينها وبين الصفحة السابقة وتحتها نصف المسافة بينها وبين اللاحقة؛ وفي الوضع الحر تستقر حافتها القريبة على حد الشاشة ويظهر بعدها نصف المسافة إلى الصفحة المجاورة.' },
       { i: ['fab_scroll_recite'], t: 'وما دام شريط الاستماع ظاهراً يصير الزران لسرعة التلاوة، والرقم بالذهبي (الفقرة ٤).' },
       { i: ['fab_mic'], t: '<b>الأوامر الصوتية</b>: انقر الميكروفون وقل الأمر ثم اسكت قليلاً، فيُنفَّذ، مثل: «سورة الملك»، «جزء عشرة»، «استماع سورة يس». والأوامر كلها وأمثلتها في عنوان «أوامر صوتية».' },
       { i: ['fab_stop', 'fab_stop_off'], t: '<b>التوقف عند آخر السورة والجزء</b>: <b>الضغط المطوّل</b> عليه يفعّله (ذهبي) أو يلغيه (باهت). والنقرة العادية تذكّر بذلك فقط.' },
