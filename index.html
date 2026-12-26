@@ -35023,6 +35023,8 @@ async function voiceRunSearch(query) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 function voiceRunStop() {
+  // a meaning said in the middle of a recitation: both stop
+  if (voiceRead && voiceRead.back) { voiceRead.back = null; stopRecitation(); }
   if (voiceRead && !voiceRead.paused) { voiceReadPause(); return; }
   if (voiceHeld && voiceHeld.k === 'read') { voiceHeld = null; return; } // already paused for the microphone
   if (reciting) { if (reciteBarVariant === 'surah' && contStopAt) orangeTimeLeft = Math.max(0, contStopAt - Date.now()); stopRecitation(); return; }
@@ -35643,6 +35645,27 @@ let voiceDblAt = 0; // when the last double tap was taken (its own tap is then i
 
 // ---- where the reader is ----
 function voiceItem(s, a) { if (!searchIndex) searchIndex = buildSearchIndex(); return searchIndex.find((x) => x.surah === s && x.ayah === a) || null; }
+// the ayahs on the screen, the one at the top first
+function voiceSeenAyat() {
+  const free = layoutMode === 'free';
+  const wrap = document.getElementById(free ? 'freeScrollWrap' : 'vScrollWrap'), box = document.getElementById(free ? 'freePagesContainer' : 'boundPagesContainer');
+  if (!wrap || !box) return [];
+  const w = wrap.getBoundingClientRect(), fb = document.getElementById('floatingFrameBar');
+  const br = fb ? fb.getBoundingClientRect() : null;
+  const top = br && br.height && br.top < w.top + 40 ? Math.max(w.top, br.bottom) : w.top;
+  const out = new Map();
+  box.querySelectorAll('.ayah-seg[data-surah][data-ayah]').forEach((el) => {
+    const r0 = el.getBoundingClientRect();
+    if (!r0.height || r0.bottom < top || r0.top > w.bottom) return;
+    for (const r of el.getClientRects()) {
+      // a line counts when most of it shows
+      if (r.width < 3 || r.top + r.height * 0.4 < top || r.top + r.height * 0.6 > w.bottom) continue;
+      const key = el.dataset.surah + ':' + el.dataset.ayah, was = out.get(key);
+      if (!was || r.top < was.y - 3 || (Math.abs(r.top - was.y) <= 3 && r.right > was.x)) out.set(key, { s: +el.dataset.surah, a: +el.dataset.ayah, y: r.top, x: r.right, h: r.height });
+    }
+  });
+  return [...out.values()].sort((p, q) => (Math.abs(p.y - q.y) > p.h * 0.5 ? p.y - q.y : q.x - p.x)).map((v) => ({ s: v.s, a: v.a }));
+}
 function voiceCurAyah() {
   const vis = (el) => el && el.style.display && el.style.display !== 'none';
   if (vis(bookReaderEl) && bookReaderSurah) return { s: bookReaderSurah, a: bookReaderAyah };
@@ -35651,10 +35674,13 @@ function voiceCurAyah() {
   if (rp) return { s: rp[0], a: rp[1] };
   const sel = getTapSelectedAyah();
   if (sel) return { s: sel.surah, a: sel.ayah };
-  // (the page counted as shown can be the one next to it)
-  if (voiceLastAyah && Math.abs(voiceLastAyah.p - pageNum) <= 1) return { s: voiceLastAyah.s, a: voiceLastAyah.a };
+  const seen = voiceSeenAyat();
+  const inSight = (x) => (seen.length ? seen.some((v) => v.s === x.s && v.a === x.a) : (voiceItem(x.s, x.a) || {}).page === pageNum);
+  // the ayah a command (or the listening) last came to, while it is still on the screen
+  if (voiceLastAyah && inSight(voiceLastAyah)) return { s: voiceLastAyah.s, a: voiceLastAyah.a };
   const k = mushafId === 'khatma' ? voiceKhatmaPos() : null;
-  if (k) return { s: k.s, a: k.a };
+  if (k && inSight(k)) return { s: k.s, a: k.a };
+  if (seen.length) return seen[0];
   const f = firstAyahOnPage(Math.max(1, Math.min(604, realPage(pageNum))));
   return f ? { s: f.surah, a: f.ayah } : { s: 1, a: 1 };
 }
@@ -35812,23 +35838,91 @@ function voiceHtmlParas(html) {
   const ps = [...d.querySelectorAll('p, h4')].map((p) => p.textContent.trim()).filter(Boolean);
   return ps.length ? ps : [d.textContent];
 }
-async function voiceRunBook(kind, s, a) {
+function voiceShowBook(kind, s, a) {
   closeSidebar();
   voiceCtx = 'book';
-  if (bookReaderEl.style.display !== 'none' && bookReaderKind) { bookReaderKind = kind; bookReaderSurah = s; bookReaderAyah = a; bookIntroShown = false; renderBookReader(); }
-  else openBookReader(kind, s, a);
+  if (bookReaderEl.style.display !== 'none' && bookReaderKind) {
+    bookReaderKind = kind; bookReaderSurah = s; bookReaderAyah = a;
+    if (bookIntroShown) { bookIntroShown = false; closeSpecificLayer(closeBookIntroLayer); }
+    renderBookReader();
+  } else openBookReader(kind, s, a);
+}
+async function voiceBookData(kind, s) {
+  try { return await loadBookSurah(kind, s); } catch (e) {
+    const t = 'تعذّر تحميل ' + BOOKS[kind].title + '. يلزم اتصال بالإنترنت أول مرة';
+    voiceShow(t, { err: true }); voiceHide(5000); voiceSay(t);
+    return null;
+  }
+}
+// the nearest ayah after (or before) this one that the book speaks of; where
+// it takes several ayahs together, the next lot
+async function voiceBookNext(kind, s, a, d) {
+  const col = BOOKS[kind].col;
+  for (let n = s; n >= 1 && n <= 114; n += d) {
+    const data = await voiceBookData(kind, n);
+    if (!data) return null;
+    const segs = data.s.filter((x) => x[col]);
+    if (n === s) {
+      const here = segs.filter((x) => x[0] <= a && a <= x[1]);
+      const edge = here.length ? (d > 0 ? Math.max(...here.map((x) => x[1])) : Math.min(...here.map((x) => x[0]))) : a;
+      const c = segs.filter((x) => (d > 0 ? x[0] > edge : x[1] < edge)).map((x) => x[0]);
+      if (c.length) return { s, a: d > 0 ? Math.min(...c) : Math.max(...c) };
+    } else if (segs.length) return { s: n, a: d > 0 ? Math.min(...segs.map((x) => x[0])) : Math.max(...segs.map((x) => x[0])) };
+  }
+  return { none: true };
+}
+async function voiceBookStep(kind, d) {
+  const c = voiceCurAyah();
+  const n = await voiceBookNext(kind, c.s, c.a, d);
+  if (!n) return;
+  if (n.none) { voiceShow('لا يوجد غيره في ' + BOOKS[kind].title); voiceHide(3500); voiceSay('لا يوجد غيره'); return; }
+  voiceRunBook(kind, n.s, n.a);
+}
+const voicePlain = (t) => String(t).split(/\s+/).map((w) => ghLoose(ghSkel(w).replace(/[^ء-ي]/g, ''))).filter(Boolean).join(' ');
+async function voiceRunBook(kind, s, a, phrase) {
+  voiceShowBook(kind, s, a);
   const book = BOOKS[kind], name = voiceAyahName(s, a);
-  let data;
-  try { data = await loadBookSurah(kind, s); } catch (e) { voiceSay('تعذّر تحميل ' + book.title + '. يلزم اتصال بالإنترنت أول مرة'); return; }
-  if (bookReaderKind !== kind || bookReaderSurah !== s || bookReaderAyah !== a || bookReaderEl.style.display === 'none') return;
+  const data = await voiceBookData(kind, s);
+  if (!data) return;
+  const still = () => bookReaderKind === kind && bookReaderSurah === s && bookReaderAyah === a && bookReaderEl.style.display !== 'none';
+  if (!still()) return;
   const segs = data.s.filter((x) => x[0] <= a && a <= x[1] && x[book.col]);
   let paras = [book.title + '، ' + name + '.'];
-  if (!segs.length) paras.push(voiceSpeakable(book.none));
-  else {
+  if (!segs.length) {
+    paras.push(voiceSpeakable(book.none));
+    const n = await voiceBookNext(kind, s, a, 1);
+    if (!still()) return;
+    if (n && !n.none) paras.push('وأقرب آية بعدها لها كلام فيه: ' + voiceAyahName(n.s, n.a) + '. لسماعها قل: اللاحق.');
+  } else {
     if (segs.length === 1 && segs[0][0] !== segs[0][1]) paras = [book.title + '، سورة ' + SURAH_NAMES[s] + '، من آية ' + segs[0][0] + ' إلى آية ' + segs[0][1] + '.'];
-    segs.forEach((x) => { paras = paras.concat(voiceHtmlParas(x[book.col])); });
+    let body = [];
+    segs.forEach((x) => { body = body.concat(voiceHtmlParas(x[book.col])); });
+    if (phrase) {
+      const want = ' ' + voicePlain(phrase) + ' ';
+      const i = body.findIndex((t) => (' ' + voicePlain(t) + ' ').indexOf(want) !== -1);
+      if (i >= 0) { paras = [book.title + '، ' + name + '، من أول موضع ذُكر فيه هذا المقطع.']; body = body.slice(i); } else paras.push('لم يُذكر هذا المقطع وحده، وهذا ما ورد في الآية.');
+    }
+    paras = paras.concat(body);
   }
   voiceReadStart(paras, book.title + ' - ' + SURAH_NAMES[s] + ' ' + toArabicDigits(a), 'book');
+}
+// «تفسير قوله …»: the ayah is found by its words, the nearest one if they
+// come in several; then what the book says from where it mentions them
+function voiceRunBookPhrase(kind, phrase) {
+  const list = runSearch(phrase);
+  if (!list.length) { const t = 'لم أجد هذا المقطع في القرآن: ' + phrase; voiceShow(escapeHtml(t), { err: true }); voiceHide(5000); voiceSay(t); return; }
+  const c = voiceCurAyah(), pg = (voiceItem(c.s, c.a) || {}).page;
+  const it = list.find((x) => x.surah === c.s && x.ayah === c.a) || list.find((x) => x.page === pg) || list.find((x) => x.surah === c.s) || list[0];
+  voiceRunBook(kind, it.surah, it.ayah, phrase);
+}
+// ---- فضل السورة وخواصها ----
+async function voiceRunFadl(s) {
+  voiceShowBook('tafsir', s, 1);
+  const data = await voiceBookData('tafsir', s);
+  if (!data || bookReaderSurah !== s || bookReaderEl.style.display === 'none') return;
+  if (!data.i) { voiceSay('لم يرد في تفسير البرهان شيء في فضل سورة ' + SURAH_NAMES[s]); return; }
+  if (!bookIntroShown) { bookIntroShown = true; pushBackLayer(closeBookIntroLayer); renderBookReader(); }
+  voiceReadStart(['فضل سورة ' + SURAH_NAMES[s] + ' وخواصها، من تفسير البرهان.'].concat(voiceHtmlParas(data.i)), 'فضل سورة ' + SURAH_NAMES[s], 'book');
 }
 
 // ---- معاني الكلمات ----
@@ -35944,7 +36038,7 @@ const VOICE_HELP = [
   'هذه أهم الأوامر الصوتية.',
   'للاستماع: استماع سورة الملك. استماع سورة البقرة من آية مئة إلى آية مئة وعشرة. استماع جزء عم. وأثناء التلاوة: إيقاف، تابع، أعد، كرر ثلاث مرات، الآية اللاحقة، الآية السابقة، أسرع، أبطأ، القارئ الحصري، أوقف بعد نصف ساعة.',
   'للانتقال: سورة الكهف. صفحة مئة. جزء عشرة. سورة البقرة آية مئتين. أين أنا.',
-  'للفهم: تفسير الآية. معاني الآية. معنى كلمة الصمد. الإعراب. اللغة.',
+  'للفهم: تفسير الآية. تفسير قوله، ثم كلمات من الآية. التفسير اللاحق. فضل السورة. معاني الآية. معنى كلمة الصمد. الإعراب. اللغة.',
   'للبحث: بحث الصابرين. ثم: النتيجة اللاحقة، افتح النتيجة.',
   'للحفظ: احفظ الصفحة. احفظ الآية. محفوظات.',
   'للختمة: موضع الختمة. استماع الختمة. احفظ موضع الختمة.',
@@ -35962,7 +36056,7 @@ function voiceParseMore(raw, toks0, curS) {
   const is = (t, re) => re.test(t) || re.test(voiceBase(t));
   const RE = {
     tafsir: /^(تفسير|فسر(ي|لي|ها)?|تفاسير)$/, irab: /^(اعراب|اعرب(ي|لي)?)$/, lugha: /^(لغه|لغويا)$/,
-    mean: /^(معني|معاني|معنا|يعني)$/, resume: /^(تابع(ي|وا|و)?|متابعه|اكمل(ي|وا|و)?|كمل(ي|وا|و)?|اكمال|واصل(ي|وا|و)?|استمر(ي|وا|و)?|استمرار|استانف|استيناف)$/,
+    fadl: /^(فضل|فضايل|فضيله|خواص|خواصها|فضلها)$/, mean: /^(معني|معاني|معنا|يعني)$/, resume: /^(تابع(ي|وا|و)?|متابعه|اكمل(ي|وا|و)?|كمل(ي|وا|و)?|اكمال|واصل(ي|وا|و)?|استمر(ي|وا|و)?|استمرار|استانف|استيناف)$/,
     again: /^(اعد(ي|ها|وا|و)?|اعيد(ي|ها|وا|و)?|عيد(ي|ها|وا|و)?|اعاده)$/, repeat: /^(كرر(ي|ها|وا|و)?|تكرار|تكرر)$/,
     faster: /^(اسرع(ي|وا|و)?|سرع(ي|وا|و)?|تسريع|عجل)$/, slower: /^(ابطا|ابطي|ابطء|بطي(ي)?|بطء|ابطاء|تبطيء|تبطيه|تمهل|مهلك)$/, speed: /^(سرعه)$/,
     where: /^(اين|وين|فين|موضع(ي)?|موقع(ي)?|مكان(ي)?)$/, save: /^(ا?حفظ(ي|وا|و|لي|ها)?|خزن|تخزين)$/,
@@ -35971,9 +36065,9 @@ function voiceParseMore(raw, toks0, curS) {
   };
   let toks = toks0.slice();
   // «اقرأ التفسير», «سمّعني معاني الآية»: the reading word only leads in
-  const leads = (t) => ['tafsir', 'irab', 'lugha', 'mean', 'result', 'help'].some((k) => is(t, RE[k])) || voiceKind(t) === 'duas' || voiceKind(t) === 'saved';
+  const leads = (t) => ['tafsir', 'irab', 'lugha', 'fadl', 'mean', 'result', 'help'].some((k) => is(t, RE[k])) || voiceKind(t) === 'duas' || voiceKind(t) === 'saved';
   if (toks.length > 1 && voiceKind(toks[0]) === 'listen' && leads(toks[1])) toks = toks.slice(1);
-  if (toks.length > 1 && toks[0] === 'ما' && is(toks[1], RE.mean)) toks = toks.slice(1);
+  if (toks.length > 1 && toks[0] === 'ما' && (is(toks[1], RE.mean) || is(toks[1], RE.fadl))) toks = toks.slice(1);
   const h = toks[0], rest = toks.slice(1), kind = voiceKind(h);
   const hasK = toks.some((t) => is(t, RE.khatma));
 
@@ -36010,9 +36104,34 @@ function voiceParseMore(raw, toks0, curS) {
   // ---- التفسير واللغة والإعراب ----
   for (const k of ['tafsir', 'irab', 'lugha']) {
     if (!is(h, RE[k])) continue;
-    const ref = voiceAyahRef(rest.filter((t) => !is(t, /^(برهان|قران)$/)));
-    if (ref.error) return ref;
+    const w = rest.filter((t) => !is(t, /^(برهان|قران)$/));
+    const d = voiceWhichDir(w);
+    if (d && w.length <= 2) return { label: BOOKS[k].title + (d === 'next' ? ' اللاحق' : ' السابق'), silent: true, noSnap: true, run: () => voiceBookStep(k, d === 'next' ? 1 : -1) };
+    // «تفسير قوله تعالى …», or simply words of an ayah after «تفسير»
+    const said = String(raw).trim().split(/\s+/).slice(-rest.length);
+    const asked = /^(ال)?(قوله|قول|مقطع|عباره|جمله)$/.test(rest[0] || '');
+    let lead = 0;
+    if (asked) {
+      lead = 1;
+      if (/قول$/.test(rest[0]) && rest[lead] === 'الله') lead++;
+      while (/^(تعالي|تعالا|سبحانه|عز|وجل)$/.test(rest[lead] || '')) lead++;
+    }
+    if (lead >= rest.length) lead = -1;
+    if (asked && lead === -1) return { error: 'قل: تفسير قوله، ثم كلمات من الآية' };
+    const byWords = () => { const ph = said.slice(lead).join(' '); return { label: BOOKS[k].title + ': «' + escapeHtml(ph) + '»', silent: true, partial: true, noSnap: true, run: () => voiceRunBookPhrase(k, ph) }; };
+    if (asked) return byWords();
+    const ref = voiceAyahRef(w);
+    if (ref.error) return lead !== -1 && !w.some((t) => voiceKind(t) === 'ayah' || voiceKind(t) === 'surah' || /\d/.test(t)) ? byWords() : ref;
     return { label: BOOKS[k].title + ': ' + voiceAyahName(ref.s, ref.a), silent: true, partial: !rest.length, noSnap: true, run: () => voiceRunBook(k, ref.s, ref.a) };
+  }
+  // ---- فضل السورة ----
+  if (is(h, RE.fadl)) {
+    if (rest.some((t) => is(t, /^قران$/))) return { label: 'فضل القرآن', noSnap: true, run: () => openSidebar('fadl') };
+    const w = rest.filter((t) => !is(t, RE.fadl) && voiceKind(t) !== 'surah' && !/^(هذه|هاي|هذي|و)$/.test(t) && !/^و(خواص|فضل)/.test(t));
+    const f = w.length ? voiceFindSurah(w.map(voiceNameTok)) : null;
+    if (w.length && !f) return { error: 'لم أعرف السورة: ' + w.join(' ') };
+    const sid = f ? f.s : voiceCurAyah().s;
+    return { label: 'فضل سورة ' + SURAH_NAMES[sid], silent: true, partial: !f, noSnap: true, run: () => voiceRunFadl(sid) };
   }
   // ---- المعاني ----
   if (is(h, RE.mean)) {
@@ -36065,8 +36184,7 @@ function voiceParseMore(raw, toks0, curS) {
     return { label: 'النتيجة ' + toArabicDigits(i + 1) + ' من ' + toArabicDigits(L), silent: true, noSnap: true, run: () => voiceRunResult(i) };
   }
   if (dir && toks.length === 1 && voiceCtx === 'book' && bookReaderEl.style.display !== 'none') {
-    const c = voiceNeighbour({ s: bookReaderSurah, a: bookReaderAyah }, dir === 'next' ? 1 : -1);
-    if (c) return { label: BOOKS[bookReaderKind].title + ': ' + voiceAyahName(c.s, c.a), silent: true, noSnap: true, run: () => voiceRunBook(bookReaderKind, c.s, c.a) };
+    return { label: BOOKS[bookReaderKind].title + (dir === 'next' ? ' اللاحق' : ' السابق'), silent: true, noSnap: true, run: () => voiceBookStep(bookReaderKind, dir === 'next' ? 1 : -1) };
   }
   if (dir && (kind === 'ayah' || toks.length === 1)) {
     const c = voiceNeighbour(voiceCurAyah(), dir === 'next' ? 1 : -1);
@@ -36307,7 +36425,9 @@ function renderVoiceTab() {
     ['أسرع / أبطأ', 'سرعة التلاوة، أو سرعة القراءة إن كان التطبيق يقرأ التفسير أو غيره.', 'أسرع، أبطأ، سرعة عادية'],
     ['القارئ + اسمه', 'تغيير القارئ، ولو أثناء التلاوة.', 'القارئ الحصري'],
     ['أين أنا', 'السورة والآية والصفحة والجزء.', 'أين أنا، وين أنا'],
-    ['تفسير', 'فتح تفسير البرهان وقراءته بالصوت، للآية الحالية أو التي تذكرها.', 'تفسير الآية، تفسير سورة الملك آية ثلاثة، التفسير اللاحق'],
+    ['تفسير', 'فتح تفسير البرهان وقراءته بالصوت: للآية التي تذكرها، وإلا فللتي تُتلى أو المختارة، وإلا فللظاهرة في أعلى الشاشة. و«اللاحق» ينتقل إلى الآية التالية التي لها كلام فيه.', 'تفسير الآية، تفسير سورة الملك آية ثلاثة، التفسير اللاحق'],
+    ['تفسير قوله + كلمات من الآية', 'يجد الآية بكلماتها، ويبدأ من أول موضع في تفسيرها ذُكرت فيه هذه الكلمات.', 'تفسير قوله إياك نعبد'],
+    ['فضل السورة', 'قراءة فضل السورة وخواصها من تفسير البرهان، للمعروضة أو التي تذكرها.', 'فضل السورة، فضل سورة يس'],
     ['اللغة / الإعراب', 'قراءة اللغة أو الإعراب من مجمع البيان للآية.', 'إعراب الآية'],
     ['معاني الآية', 'قراءة معاني الكلمات المشروحة في الآية.', 'معاني الآية، معاني سورة الناس آية أربعة'],
     ['معنى كلمة …', 'معنى الكلمة من الآية أو الصفحة أو السورة، ثم من المصحف كله.', 'معنى كلمة الصمد'],
@@ -38176,7 +38296,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
