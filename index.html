@@ -34196,7 +34196,6 @@ const VOICE_SILENCE_MS = 1800;   // this long without new words = the command is
 const VOICE_DONE_FINAL_MS = 550;   // the phone has closed the phrase (final text)
 const VOICE_DONE_INTERIM_MS = 1000; // the phone is still guessing (interim text)
 const VOICE_MAX_WAIT_MS = 9000;  // nothing heard at all by then: give up
-let voiceDefaultSurah = parseInt(store.get('voice-surah') || '0', 10) || 0; // 0 = the surah on screen
 
 function voiceNorm(t) {
   return String(t || '')
@@ -34524,10 +34523,10 @@ function voiceParse(raw) {
     // «استماع من سورة الملك إلى سورة الناس»
     const multi = r.length > 1 ? voiceFindSurahs(r, all.some((t) => VOICE_RANGE_WORDS.has(t))) : [];
     if (multi.length > 1) {
-      const rName2 = RECITERS[rec ? rec.id : currentReciter] ? RECITERS[rec ? rec.id : currentReciter].name : '';
+      const rName2 = voiceReciterShort(rec ? rec.id : currentReciter);
       const lbl = multi.length > 4
         ? 'من سورة ' + SURAH_NAMES[multi[0]] + ' إلى سورة ' + SURAH_NAMES[multi[multi.length - 1]]
-        : 'سورة ' + multi.map((x) => SURAH_NAMES[x]).join('، ');
+        : multi.map((x) => 'سورة ' + SURAH_NAMES[x]).join('، ');
       return { label: 'استماع: ' + lbl + (rName2 ? ' - ' + rName2 : ''), run: () => voiceRunListen(multi[0], rec ? rec.id : null, multi) };
     }
     const dir = voiceWhichDir(r);
@@ -34541,9 +34540,17 @@ function voiceParse(raw) {
         else return { error: 'لم أعرف السورة أو القارئ: ' + r.join(' ') };
       }
     }
-    if (!sid) sid = voiceDefaultSurah || curS();
     const rid = rec ? rec.id : currentReciter;
-    const rName = RECITERS[rid] ? RECITERS[rid].name : '';
+    const rName = voiceReciterShort(rid);
+    if (!sid) {
+      // no surah named: the one on the screen, from its first ayah on the open page
+      const st = voicePageStart(curS());
+      if (st.a === 1) sid = st.s;
+      else return { label: 'استماع: سورة ' + SURAH_NAMES[st.s] + '، من آية ' + toArabicDigits(st.a) + (rName ? ' - ' + rName : ''), run: () => {
+        if (rec) { if (activeReciterIds.indexOf(rec.id) === -1) { activeReciterIds.push(rec.id); saveActiveReciterIds(); } setCurrentReciter(rec.id); }
+        voicePlan(st.s, { kind: 'range', s: st.s, a: st.a, b: SURAH_AYAH_COUNT[st.s], rep: 1 });
+      } };
+    }
     return { label: 'استماع: سورة ' + SURAH_NAMES[sid] + (rName ? ' - ' + rName : ''), run: () => voiceRunListen(sid, rec ? rec.id : null) };
   }
   // سورة … [آية …] / سورة سابقة / سورة لاحقة - and a surah's name alone
@@ -35490,7 +35497,48 @@ function voiceSay(text, then) {
   if (!t) { if (then) then(); return; }
   voiceUtter(t, voiceReadRate, (ok) => { if (!ok) voiceNoTts(); if (then) then(); });
 }
+// How the names are said: written out in full marks for the app's own voice,
+// which otherwise guesses them («الملك» as «المَلِك»). The final «هْ» is the
+// pause form of «ة».
+const VOICE_SURAH_SAID = 'الفَاتِحَهْ|البَقَرَهْ|آلِ عِمْرَانْ|النِّسَاءْ|المَائِدَهْ|الأَنْعَامْ|الأَعْرَافْ|الأَنْفَالْ|التَّوْبَهْ|يُونُسْ|هُودْ|يُوسُفْ|الرَّعْدْ|إِبْرَاهِيمْ|الحِجْرْ|النَّحْلْ|الإِسْرَاءْ|الكَهْفْ|مَرْيَمْ|طَاهَا|الأَنْبِيَاءْ|الحَجْ|المُؤْمِنُونْ|النُّورْ|الفُرْقَانْ|الشُّعَرَاءْ|النَّمْلْ|القَصَصْ|العَنْكَبُوتْ|الرُّومْ|لُقْمَانْ|السَّجْدَهْ|الأَحْزَابْ|سَبَأْ|فَاطِرْ|يَاسِينْ|الصَّافَّاتْ|صَادْ|الزُّمَرْ|غَافِرْ|فُصِّلَتْ|الشُّورَى|الزُّخْرُفْ|الدُّخَانْ|الجَاثِيَهْ|الأَحْقَافْ|مُحَمَّدْ|الفَتْحْ|الحُجُرَاتْ|قَافْ|الذَّارِيَاتْ|الطُّورْ|النَّجْمْ|القَمَرْ|الرَّحْمَنْ|الوَاقِعَهْ|الحَدِيدْ|المُجَادَلَهْ|الحَشْرْ|المُمْتَحَنَهْ|الصَّفّْ|الجُمُعَهْ|المُنَافِقُونْ|التَّغَابُنْ|الطَّلَاقْ|التَّحْرِيمْ|المُلْكْ|القَلَمْ|الحَاقَّهْ|المَعَارِجْ|نُوحْ|الجِنّْ|المُزَّمِّلْ|المُدَثْثِرْ|القِيَامَهْ|الإِنْسَانْ|المُرْسَلَاتْ|النَّبَأْ|النَّازِعَاتْ|عَبَسْ|التَّكْوِيرْ|الاِنْفِطَارْ|المُطَفِّفِينْ|الاِنْشِقَاقْ|البُرُوجْ|الطَّارِقْ|الأَعْلَى|الغَاشِيَهْ|الفَجْرْ|البَلَدْ|الشَّمْسْ|اللَّيْلْ|الضُّحَى|الشَّرْحْ|التِّينْ|العَلَقْ|القَدْرْ|البَيِّنَهْ|الزَّلْزَلَهْ|العَادِيَاتْ|القَارِعَهْ|التَّكَاثُرْ|العَصْرْ|الهُمَزَهْ|الفِيلْ|قُرَيْشْ|المَاعُونْ|الكَوْثَرْ|الكَافِرُونْ|النَّصْرْ|المَسَدْ|الإِخْلَاصْ|الفَلَقْ|النَّاسْ'.split('|');
+const VOICE_RECITER_SAID = [['منشاوي', 'المنشاوي', 'المِنْشَاوِي'], ['عبد ?الباسط', 'عبد الباسط', 'عَبْدُ البَاسِطْ'], ['حصري', 'الحصري', 'الحُصَرِي'], ['معيقلي', 'المعيقلي', 'المُعَيْقِلِي'],
+  ['سديس', 'السديس', 'السُّدَيْسْ'], ['عفاسي', 'العفاسي', 'العَفَاسِي'], ['شريم', 'الشريم', 'الشُّرَيْمْ'], ['عجمي', 'العجمي', 'العَجَمِي'], ['سعيد الغامدي', 'الغامدي', 'الغَامِدِي'],
+  ['شاطري', 'الشاطري', 'الشَّاطِرِي'], ['حذيفي', 'الحذيفي', 'الحُذَيْفِي'], ['قطامي', 'القطامي', 'القَطَامِي'], ['بدير', 'البدير', 'البُدَيْرْ'], ['جهني', 'الجهني', 'الجُهَنِي'],
+  ['طبلاوي', 'الطبلاوي', 'الطَّبْلَاوِي'], ['علي البنا', 'البنا', 'البَنَّا'], ['دوسري', 'الدوسري', 'الدُّوسَرِي'], ['حسنين جبريل', 'محمد جبريل', 'مُحَمَّدْ جِبرِيلْ'], ['محمد أيوب', 'محمد أيوب', 'مُحَمَّدْ أَيُّوبْ'],
+  ['علي جابر', 'علي جابر', 'عَلِي جَابِرْ'], ['مصطفى .*إسماعيل', 'مصطفى إسماعيل', 'مُصْطَفَى إِسْمَاعِيلْ']].map((x) => [new RegExp(x[0]), x[1], x[2]]);
+// the name a reciter is known by: «المنشاوي», not his full name
+function voiceReciterShort(id) {
+  const full = RECITERS[id] ? String(RECITERS[id].name || '').replace(/\(.*?\)|\[.*?\]/g, ' ').trim() : '';
+  const k = VOICE_RECITER_SAID.find((x) => x[0].test(full));
+  if (k) return k[1];
+  const w = full.split(/\s+/), n = w.length;
+  if (n < 2) return full;
+  return /^(عبد|أبو|ابو|بن|بو|آل)$/.test(w[n - 2]) ? w.slice(-2).join(' ') : (/^ال/.test(w[n - 1]) ? w[n - 1] : (w[0] === 'عبد' && n > 2 ? w[0] + ' ' + w[1] : w[0]) + ' ' + w[n - 1]);
+}
+let voiceSaidMap = null;
+function voiceMarked(t) {
+  if (!voiceSaidMap) {
+    voiceSaidMap = new Map();
+    for (let i = 1; i <= 114; i++) voiceSaidMap.set(voiceNorm(SURAH_NAMES[i]), VOICE_SURAH_SAID[i - 1]);
+  }
+  const END = '(?![ء-ي\\u064B-\\u0652])';
+  t = t.replace(/(^|[^ء-ي])سورة\s+([ء-ي]+)(\s+[ء-ي]+)?(?![ء-ي\u064B-\u0652])/g, (m, pre, a, b, at, all) => {
+    const S = /(^|\s)(من|إلى|في|فضل|كلمات)\s*$/.test(all.slice(0, at + pre.length)) ? 'سُورَةِ ' : 'سُورَةُ ';
+    const two = b && voiceSaidMap.get(voiceNorm(a + b));
+    if (two) return pre + S + two;
+    const one = voiceSaidMap.get(voiceNorm(a));
+    return one ? pre + S + one + (b || '') : m;
+  });
+  VOICE_RECITER_SAID.forEach((x) => { t = t.replace(new RegExp('(القارئ|-)\\s+' + x[1] + END, 'g'), (m, l) => l + ' ' + x[2]); });
+  return t.replace(/\s+-\s+/g, '، ').replace(/القارئ(?=\s)/g, 'القَارِئُ').replace(/^استماع:/, 'اِسْتِمَاعْ:').replace(/^استماع الختمة من موضعها/, 'اِسْتِمَاعُ الخَتْمَةِ مِنْ مَوْضِعِهَا')
+    .replace(/(^|[\s،.:])آية(?=\s+\d)/g, '$1آيَهْ').replace(/(^|[\s،.:])صفحة(?=\s+\d)/g, '$1صَفْحَهْ').replace(/الجزء(?=\s+\d)/g, 'الجُزْءْ').replace(/النتيجة(?=\s+\d)/g, 'النَّتِيجَهْ')
+    .replace(/في الصفحة العامة/g, 'فِي الصَّفْحَةِ العَامَّهْ').replace(/في صفحة الختمة/g, 'فِي صَفْحَةِ الخَتْمَهْ').replace(/موضع الختمة/g, 'مَوْضِعُ الخَتْمَهْ');
+}
 function voiceSpeakable(t) {
+  const x = voicePlainText(t);
+  return vkChosen() ? voiceMarked(x) : x;
+}
+function voicePlainText(t) {
   return String(t || '').replace(/<[^>]*>/g, ' ').replace(/[✓«»"“”﴿﴾*]/g, ' ').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/لَّٰه/g, 'لَّه').replace(/ى[ً-ْ]*ٰ/g, 'ى').replace(/وٰ/g, 'ا').replace(/ٰ/g, 'ا').replace(/ٱ/g, 'ا').replace(/[ۖ-ۭـ]/g, '').replace(/#/g, '،').replace(/\s+/g, ' ').trim();
 }
@@ -35690,6 +35738,13 @@ function voiceLive() {
   if (!p) return false;
   const c = voiceCurAyah();
   return reciting || (c.s === p[0] && c.a === p[1]);
+}
+// the first ayah of surah s that begins on the page at the top of the screen
+function voicePageStart(s) {
+  if (!searchIndex) searchIndex = buildSearchIndex();
+  const p = Math.max(1, Math.min(604, realPage((sidebarCurrent && sidebarCurrent.p) || pageNum)));
+  const it = searchIndex.find((x) => x.surah === s && x.page >= p) || searchIndex.find((x) => x.page >= p) || searchIndex[0];
+  return { s: it.surah, a: it.ayah };
 }
 function voiceAyahName(s, a) { return 'سورة ' + SURAH_NAMES[s] + '، آية ' + toArabicDigits(a); }
 function voiceWhereText() {
@@ -36208,7 +36263,7 @@ function voiceParseMore(raw, toks0, curS) {
   const saysReciter = /(^| )(ال|لل)?قاري( |$)/.test(n);
   if (is(h, RE.change) || saysReciter) {
     const rec = voiceFindReciter(toks.filter((t) => !is(t, /^قاري$/) && !is(t, RE.change)));
-    if (rec && kind !== 'listen') return { label: 'القارئ ' + RECITERS[rec.id].name, info: true, noSnap: true, run: () => {
+    if (rec && kind !== 'listen') return { label: 'القارئ ' + voiceReciterShort(rec.id), info: true, noSnap: true, run: () => {
       if (activeReciterIds.indexOf(rec.id) === -1) { activeReciterIds.push(rec.id); saveActiveReciterIds(); }
       setCurrentReciter(rec.id);
       const p = reciting ? actRecitePos() : null;
@@ -36261,7 +36316,7 @@ function voiceParseMore(raw, toks0, curS) {
     const mins = voiceMinutesOf(r); r = voiceCut(r, mins);
     const tm = voiceTimesOf(r); r = voiceCut(r, tm);
     r = r.filter((t) => !is(t, RE.repeat));
-    const rec = voiceFindReciter(r.filter((t) => t.length > 1));
+    const rec = voiceFindReciter(r);
     const timed = (act) => {
       if (!mins || act.error) return act;
       const run = act.run;
@@ -36270,8 +36325,8 @@ function voiceParseMore(raw, toks0, curS) {
       return act;
     };
     const useRec = () => { if (rec) { if (activeReciterIds.indexOf(rec.id) === -1) { activeReciterIds.push(rec.id); saveActiveReciterIds(); } setCurrentReciter(rec.id); } };
-    const cutRec = () => { if (!rec) return r; const rr = r.filter((t) => t.length > 1); return rr.slice(0, rec.i).concat(rr.slice(rec.i + rec.used)); };
-    const by = rec ? ' - ' + RECITERS[rec.id].name : '';
+    const cutRec = () => { return rec ? r.slice(0, rec.i).concat(r.slice(rec.i + rec.used)) : r; };
+    const by = rec ? ' - ' + voiceReciterShort(rec.id) : '';
     const kinds = r.map(voiceKind);
     if (kinds.includes('juz')) {
       const w = cutRec().filter((t) => voiceKind(t) !== 'juz');
@@ -36367,14 +36422,11 @@ function renderVoiceTab() {
   vkPaint();
   vkHave().then((h) => { if (h && voiceReplyOn && vkChosen() && vkState === 'off') vkStart().catch(() => {}); });
 
-  // the preset surah for «استماع» (the reciter is the one chosen in «استماع»)
+  // the reciter is the one chosen in «استماع»
   const pre = document.createElement('div');
   pre.style.cssText = 'font-family:sans-serif;font-size:16px;font-weight:700;padding:4px;margin-bottom:10px;line-height:1.8;';
   const rName = RECITERS[currentReciter] ? RECITERS[currentReciter].name : '';
-  let opts = '<option value="0">السورة المعروضة</option>';
-  for (let s = 1; s <= 114; s++) opts += '<option value="' + s + '"' + (s === voiceDefaultSurah ? ' selected' : '') + '>' + toArabicDigits(s) + ' - ' + SURAH_NAMES[s] + '</option>';
-  pre.innerHTML = '<div>السورة المحددة مسبقاً للأمر «استماع»:</div>' +
-    '<select id="voiceSurahSel" style="width:100%;box-sizing:border-box;font-family:sans-serif;font-size:16px;font-weight:700;padding:7px;border:1.5px solid #C9B98A;border-radius:10px;direction:rtl;margin:4px 0 8px;">' + opts + '</select>' +
+  pre.innerHTML =
     '<div>القارئ المحدد مسبقاً: <span style="color:#7B2E2E;">' + (rName || '-') + '</span><br><span style="font-size:14.5px;">(يُغيَّر من عنوان «استماع»)</span></div>';
   sidebarBody.appendChild(pre);
 
@@ -36403,17 +36455,13 @@ function renderVoiceTab() {
   };
   paintOff();
   voiceCheckLocal().then(() => { if (off.isConnected) paintOff(); }).catch(() => {});
-  pre.querySelector('#voiceSurahSel').addEventListener('change', (e) => {
-    voiceDefaultSurah = parseInt(e.target.value, 10) || 0;
-    store.set('voice-surah', String(voiceDefaultSurah));
-  });
 
   const L = [
     ['العودة إلى الصفحة العامة / صفحة الختمة', 'الانتقال إلى إحدى الصفحتين: العامة أو الختمة. لكل منهما موضع قراءتها وخطوات رجوعها، فتعود إليها كما تُركت.', 'العودة إلى الصفحة العامة، الرجوع لصفحة الختمة، الختمة، العامة'],
     ['عودة / رجوع', 'العودة إلى آخر ما كان مفتوحاً أو يعمل، بأمر صوتي كان أو بغيره، ولو بعد إغلاق التطبيق: الصفحة وموضع القراءة، والتمرير، وشريط الاستماع، والعرض الأفقي، ونافذة الآية، والتفسير، وصفحة القراءة، والبحث، وعناوين القائمة. ويعود كل شيء متوقفاً: التمرير مفعّلاً بلا حركة، وشريط الاستماع ظاهراً وزر التشغيل متوقفاً عند الآية التي بلغها. وتكراره يعود خطوة بعد خطوة.', 'رجوع، ارجع، عودة'],
-    ['استماع', 'تلاوة السورة المحددة مسبقاً بالقارئ المحدد مسبقاً.', 'استماع، اسمع، سمّعني، شغّل'],
+    ['استماع', 'تلاوة السورة المعروضة من أول آية فيها في الصفحة المفتوحة، بالقارئ المحدد مسبقاً.', 'استماع، اسمع، سمّعني، شغّل'],
     ['استماع + سورة', 'تلاوة السورة التي تذكرها بالقارئ المحدد مسبقاً.', 'استماع سورة الملك، استماع الكهف'],
-    ['استماع + قارئ', 'تلاوة السورة المحددة مسبقاً بالقارئ الذي تذكره، باسمه الكامل أو المشهور.', 'استماع المنشاوي، استماع عبد الباسط'],
+    ['استماع + قارئ', 'تلاوة السورة المعروضة من أول آية فيها في الصفحة المفتوحة، بالقارئ الذي تذكره باسمه الكامل أو المشهور.', 'استماع المنشاوي، استماع عبد الباسط'],
     ['استماع + أكثر من سورة', 'تلاوة السور التي تذكرها واحدة بعد أخرى بالترتيب الذي قلته، أو كل السور من الأولى إلى الثانية إذا قلت «من … إلى …» أو «حتى»، ويمكن ذكر القارئ معها.', 'استماع الملك والقلم والحاقة، استماع يس ثم الرحمن، استماع من سورة الملك إلى سورة الناس، استماع الإخلاص والمعوذتين'],
     ['استماع + سورة + قارئ', 'تلاوة السورة والقارئ اللذين تذكرهما.', 'استماع سورة يس الحصري'],
     ['استماع + آيات', 'تلاوة آية واحدة، أو من آية إلى آخر السورة إذا قلت «من آية»، أو من آية إلى آية. ويمكن ذكر عدد المرات والقارئ.', 'استماع آية الكرسي، استماع سورة البقرة من آية مئة، استماع سورة الملك من آية واحد إلى آية خمسة ثلاث مرات'],
@@ -38296,7 +38344,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
