@@ -35270,7 +35270,8 @@ if (VOICE_TTS) { try { speechSynthesis.getVoices(); } catch (e) { /* ignore */ }
 function voiceArVoice() {
   let v = [];
   try { v = speechSynthesis.getVoices() || []; } catch (e) { v = []; }
-  const ar = v.filter((x) => /^ar\b|^ar[-_]/i.test(x.lang || ''));
+  // phones name it differently: ar-SA, ar_XA, ara_SAU, or only in the voice's name
+  const ar = v.filter((x) => /^(ar|ara)([-_]|$)/i.test(x.lang || '') || /arabic|العربية/i.test(x.name || ''));
   return { any: v.length > 0, voice: ar.find((x) => x.localService) || ar[0] || null };
 }
 function voiceTtsStop() {
@@ -35281,26 +35282,30 @@ function voiceTtsStop() {
 function voiceUtter(text, rate, done) {
   const sess = voiceTtsSess;
   const pick = VOICE_TTS ? voiceArVoice() : { any: false, voice: null };
-  if (!VOICE_TTS || (pick.any && !pick.voice)) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
+  if (!VOICE_TTS) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
   const u = new SpeechSynthesisUtterance(text);
   voiceTtsUtter = u; // kept: some browsers drop the events of a forgotten one
   if (pick.voice) u.voice = pick.voice;
-  u.lang = pick.voice ? pick.voice.lang.replace('_', '-') : 'ar-SA';
+  u.lang = pick.voice && /^ar[-_]/i.test(pick.voice.lang) ? pick.voice.lang.replace('_', '-') : 'ar-SA';
   u.rate = rate || 1;
-  let over = false, started = false;
+  let over = false, started = false, t0 = 0;
   const end = (ok) => { if (over) return; over = true; clearTimeout(t1); clearTimeout(t2); if (sess === voiceTtsSess) done(ok); };
-  const t1 = setTimeout(() => { if (!started) end(false); }, 4000);
+  const t1 = setTimeout(() => { if (!started) end(false); }, 7000);
   const t2 = setTimeout(() => { end(started); }, 8000 + text.length * 220 / (rate || 1));
-  u.onstart = () => { started = true; };
-  u.onend = () => end(true);
+  u.onstart = () => { started = true; t0 = Date.now(); };
+  // no Arabic voice is listed, but the phone may still have one: it is tried,
+  // and an end far too quick for the words means nothing was heard
+  u.onend = () => end(!!pick.voice || !pick.any || (started && Date.now() - t0 > Math.min(1500, text.length * 25)));
   u.onerror = () => end(false);
   try { speechSynthesis.speak(u); } catch (e) { end(false); }
 }
 function voiceNoTts() {
   if (voiceTtsWarned) return;
   voiceTtsWarned = true;
-  voiceShow('لا يوجد في الهاتف صوت عربي للقراءة', { err: true, hint: 'ثبّته من إعدادات الهاتف: «تحويل النص إلى كلام»، ثم اختر العربية' });
+  voiceShow('لا يوجد في الهاتف صوت عربي للقراءة', { err: true, hint: 'طريقة تثبيته مكتوبة تحت «الرد الصوتي» في عنوان «أوامر صوتية»' });
   voiceHide(7000);
+  const h = document.getElementById('voiceTtsHelp');
+  if (h) h.style.display = 'block';
 }
 // a reply; then() runs after it whether or not it could be heard
 function voiceSay(text, then) {
@@ -36045,9 +36050,11 @@ function renderVoiceTab() {
   const optBox = document.createElement('div');
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
+    '<div id="voiceTtsHelp" style="display:none;font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.8;padding:8px 10px;margin:8px 0;border:1.5px solid #9B2C2C;border-radius:12px;">لا يوجد في الهاتف صوت عربي. لتثبيته: افتح إعدادات الهاتف وابحث فيها عن «تحويل النص إلى كلام»، واجعل المحرك المفضّل «خدمات الكلام من Google»، ثم من علامة الإعدادات بجانبه: «تثبيت البيانات الصوتية» ← العربية. ثم اختر العربية في «اللغة»، وأغلق التطبيق كلياً وافتحه.</div>' +
     '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الصفحة تفتحان الميكروفون<small>نقرتان متتاليتان في أي موضع من النص، دون البحث عن زر الميكروفون.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
   optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
+  if (voiceReplyOn && VOICE_TTS) { const av = voiceArVoice(); if (av.any && !av.voice) optBox.querySelector('#voiceTtsHelp').style.display = 'block'; }
   sidebarBody.appendChild(optBox);
 
   // the preset surah for «استماع» (the reciter is the one chosen in «استماع»)
