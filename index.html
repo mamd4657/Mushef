@@ -177,6 +177,8 @@ body.search-open #freeAutoFab>#micFrame,body.search-open #autoFab>#micFrameBound
 #vrTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .voice-opt{display:flex;align-items:flex-start;gap:10px;font-family:sans-serif;font-size:16.5px;font-weight:700;line-height:1.6;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
 .voice-opt input{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#0E4433;}
+body.voice-hold,body.voice-hold *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+body.voice-hold input,body.voice-hold textarea,body.voice-hold .share-link code{-webkit-user-select:text;user-select:text;}
 #vkBox{font-family:sans-serif;font-size:16px;font-weight:700;line-height:1.7;padding:8px 4px 10px;border-bottom:1px solid #EDE3C6;}
 #vkBox select,#vkBox button{font-family:sans-serif;font-size:16px;font-weight:700;padding:7px 10px;margin:4px 0;border:1.5px solid #0E4433;border-radius:10px;background:#FFFDF6;color:#0E4433;}
 #vkSt{font-size:14.5px;overflow-wrap:anywhere;}
@@ -30606,7 +30608,7 @@ function closeTextPopups() {
   if (getTapSelectedAyah() || ayahPopupEl.style.display !== 'none') { clearAyahTapSelection(); hideAyahPopup(); }
 }
 function handleTextTap(target) {
-  if (Date.now() - voiceDblAt < 400) return; // the second of two taps: it opened the microphone
+  if (voiceHoldDown || Date.now() - voiceHoldAt < 400) return; // the finger was held to open the microphone: not a tap
   if (window.TajweedLive && TajweedLive.isOn() && TajweedLive.onTextTap(target)) return;
   const w = target && target.closest ? target.closest('.gharib') : null;
   const green = !!w && gharibOn && !w.closest('#swipeOverlay');
@@ -35269,7 +35271,7 @@ attachVoiceLongPress(document.querySelector('#autoFab .fab-arrow-col'));
 // An ayah is heard from a reciter, not from the phone's own voice (which only
 // says the words quoted inside a tafsir or explained in the meanings).
 let voiceReplyOn = store.get('voice-reply') === 'on';     // every reply is spoken too
-let voiceDblOn = store.get('voice-dbltap') === 'on';      // two taps on the page open the microphone
+let voiceHoldOn = (store.get('voice-hold') || store.get('voice-dbltap')) === 'on'; // holding a finger anywhere opens the microphone (it was two taps at first)
 let voiceReadRate = parseFloat(store.get('voice-read-rate') || '1') || 1;
 let voiceSearch = null;   // { q, list, i }: the last search, for «النتيجة اللاحقة»
 let voiceCtx = 'ayah';    // what a bare «اللاحقة» / «السابقة» moves in: ayah | search | book
@@ -35462,7 +35464,14 @@ function voiceTtsTry(way, text, rate, wait, cb) {
   try { speechSynthesis.speak(u); } catch (e) { end(false, 'throw'); }
 }
 // one short piece; done(true) when it was heard, done(false) if it couldn't be
+let voiceVoicesIn = false;
 function voiceUtter(text, rate, done) {
+  if (!voiceEngine && VOICE_TTS && !voiceVoicesIn) {
+    // no choice made yet: first see whether the phone has an Arabic voice, so nothing is fetched needlessly
+    const s0 = voiceTtsSess;
+    voiceTtsReady().then(() => { voiceVoicesIn = true; if (s0 === voiceTtsSess) voiceUtter(text, rate, done); });
+    return;
+  }
   if (vkChosen()) { vkUtter(text, rate, done); return; }
   const sess = voiceTtsSess;
   if (!VOICE_TTS || voiceTtsDead) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
@@ -35665,30 +35674,36 @@ async function voiceUncover() {
   }
 }
 
-// ---- two taps on the page = the microphone ----
-let voiceDblAt = 0; // when the last double tap was taken (its own tap is then ignored by the text)
+// ---- a finger held anywhere on the screen = the microphone ----
+let voiceHoldAt = 0;       // when such a finger was lifted (no tap or click comes of it)
+let voiceHoldDown = false; // it is still down
+document.body.classList.toggle('voice-hold', voiceHoldOn);
 (() => {
-  let dn = null, last = null;
-  const CTRL = 'button, input, select, textarea, a, label, [role="button"], .surah-row, .tab, #autoFab, #freeAutoFab, #reciteModeBar, #floatingFrameBar, header';
-  window.addEventListener('pointerdown', (e) => { dn = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now(), ok: !(e.target.closest && e.target.closest(CTRL)) } : null; }, true);
-  window.addEventListener('pointercancel', () => { dn = null; last = null; }, true);
-  window.addEventListener('pointerup', (e) => {
-    const d = dn; dn = null;
-    if (!voiceDblOn || !d || !d.ok || Date.now() - d.t > 350 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) { last = null; return; }
-    const now = Date.now();
-    if (last && now - last.t < 420 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 90) {
-      last = null;
-      voiceDblAt = now;
-      setTimeout(() => {
-        closeTextPopups();
-        if (scrollMoving()) scrollPause();
-        if (!voiceRec) startVoiceCommand();
-      }, 30);
-      return;
-    }
-    last = { x: e.clientX, y: e.clientY, t: now };
+  // what has a long press of its own, or needs it for writing, keeps it
+  const OWN = 'input:not([type="checkbox"]):not([type="radio"]), textarea, select, .share-link, .fbBookmarkSlot, .recite-name, #segStopBtn, #segStopBtnBound, #autoFab .fab-arrow-col, #voiceOverlay, #voiceReadBar';
+  let t = null, x = 0, y = 0, id = null;
+  const off = () => { if (t) { clearTimeout(t); t = null; } };
+  const lift = () => { off(); if (voiceHoldDown) { voiceHoldDown = false; voiceHoldAt = Date.now(); } };
+  window.addEventListener('pointerdown', (e) => {
+    off();
+    voiceHoldDown = false;
+    if (!voiceHoldOn || !e.isPrimary || (e.pointerType === 'mouse' && e.button) || (e.target.closest && e.target.closest(OWN))) return;
+    x = e.clientX; y = e.clientY; id = e.pointerId;
+    t = setTimeout(() => {
+      t = null;
+      voiceHoldDown = true;
+      closeTextPopups();
+      if (scrollMoving()) scrollPause();
+      if (!voiceRec) startVoiceCommand();
+    }, 600);
   }, true);
-  window.addEventListener('click', (e) => { if (Date.now() - voiceDblAt < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  window.addEventListener('pointerdown', (e) => { if (!e.isPrimary) off(); }, true); // two fingers: a zoom
+  window.addEventListener('pointermove', (e) => { if (t && e.pointerId === id && Math.hypot(e.clientX - x, e.clientY - y) > 12) off(); }, true);
+  window.addEventListener('pointerup', lift, true);
+  window.addEventListener('pointercancel', lift, true);
+  window.addEventListener('click', (e) => { if (voiceHoldDown || Date.now() - voiceHoldAt < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  // the browser's own menu for a held finger stays out of the way
+  window.addEventListener('contextmenu', (e) => { if ((t || voiceHoldDown) && voiceHoldOn) e.preventDefault(); }, true);
 })();
 
 // ---- where the reader is ----
@@ -36103,7 +36118,7 @@ const VOICE_HELP = [
 // The commands of this part; null = not one of them (voiceParse carries on)
 function voiceParseMore(raw, toks0, curS) {
   const n = voiceNorm(raw);
-  // الرد الصوتي / النقرتان: switched on or off by voice too
+  // الرد الصوتي: switched on or off by voice too
   if (/(^| )(ال)?رد(ود)? (ال)?صوتي(ه)?( |$)/.test(n) || /(^| )(ال)?رد بالصوت( |$)/.test(n)) {
     const off = /ايقاف|اوقف|الغ|عطل|اطفي|بدون|بلا/.test(n);
     return { label: off ? 'أُوقف الرد الصوتي' : 'شُغّل الرد الصوتي', noSnap: true, info: true, pre: () => setVoiceReply(!off), run: () => { if (currentTab === 'voice' && sidebar.classList.contains('open')) renderVoiceTab(); } };
@@ -36399,27 +36414,30 @@ function renderVoiceTab() {
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
     '<div id="vkBox"><div>صوت القراءة: <select id="vkSel"><option value="kareem">كريم (داخل التطبيق)</option><option value="phone">صوت الهاتف</option></select> <button type="button" id="vkTry">▶ تجربة</button></div><div id="vkSt"></div></div>' +
-    '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الصفحة تفتحان الميكروفون<small>نقرتان متتاليتان في أي موضع من النص، دون البحث عن زر الميكروفون.</small></span></label>';
+    '<label class="voice-opt"><input type="checkbox" id="voiceHoldChk"' + (voiceHoldOn ? ' checked' : '') + '><span>الضغط المطوّل على الشاشة يفتح الميكروفون<small>ضع إصبعك على أي موضع وأبقه حتى يهتز الهاتف: صفحات المصحف، والقائمة الجانبية، والبحث، والتفسير، وغيرها.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
-  optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
+  optBox.querySelector('#voiceHoldChk').addEventListener('change', (e) => { voiceHoldOn = e.target.checked; store.set('voice-hold', voiceHoldOn ? 'on' : 'off'); document.body.classList.toggle('voice-hold', voiceHoldOn); });
   const vkSel = optBox.querySelector('#vkSel'), vkSt = optBox.querySelector('#vkSt');
   vkSel.value = vkChosen() ? 'kareem' : 'phone';
   window.vkPaintUi = () => {
     if (!vkSt.isConnected && vkSt.dataset.on) { window.vkPaintUi = null; return; }
     vkSt.dataset.on = 1;
     const pc = toArabicDigits(Math.round(vkProgress * 100)) + '٪';
-    vkSt.textContent = !vkChosen() ? 'يعمل إن كان في الهاتف صوت عربي يصل إليه المتصفح.'
+    const own = VOICE_TTS && !!voiceArVoice().voice; // an Arabic voice of the phone's that the browser reaches
+    vkSt.textContent = !vkChosen() ? (own ? '✓ في هذا الجهاز صوت عربي يعمل مع المصحف، فلا حاجة إلى تنزيل شيء. انقر «تجربة» لتسمعه.' : 'لا يصل المصحف إلى صوت عربي في هذا الجهاز. اختر «كريم».')
       : vkState === 'downloading' ? 'جارٍ تنزيل الصوت (مرة واحدة، نحو ٥٠ ميغابايت): ' + pc
       : vkState === 'starting' ? 'جارٍ تجهيز الصوت…'
       : vkState === 'ready' ? '✓ الصوت جاهز، ويعمل دون إنترنت.' + (vkLastMs ? ' (زمن التجهيز: ' + toArabicDigits((vkLastMs / 1000).toFixed(1)) + ' ث)' : '')
       : vkState === 'failed' ? 'تعذّر تجهيز الصوت. تحقق من الإنترنت ومساحة الهاتف، ثم انقر «تجربة». (' + vkErr.slice(0, 80) + ')'
-      : 'يُنزَّل مرة واحدة عند تفعيل «الرد الصوتي» (نحو ٥٠ ميغابايت)، ثم يعمل دون إنترنت.';
+      : (own ? 'في هذا الجهاز صوت عربي أيضاً، ويمكن اختيار «صوت الهاتف» بلا تنزيل. أما كريم ف' : 'لا يصل المصحف إلى صوت عربي في هذا الجهاز، فيستعمل صوت كريم: ') + 'يُنزَّل مرة واحدة عند تفعيل «الرد الصوتي» (نحو ٥٠ ميغابايت)، ثم يعمل دون إنترنت.';
   };
   const vkTry = () => { voiceTtsWarned = false; voiceTtsDead = false; voiceSay('السلام عليكم، هذا صوت القراءة'); };
   vkSel.addEventListener('change', () => { voiceTtsStop(); voiceEngine = vkSel.value; store.set('voice-engine', voiceEngine); vkPaint(); if (voiceReplyOn) vkTry(); });
   optBox.querySelector('#vkTry').addEventListener('click', () => { if (!voiceReplyOn) { setVoiceReply(true); optBox.querySelector('#voiceReplyChk').checked = true; } vkTry(); });
   sidebarBody.appendChild(optBox);
   vkPaint();
+  // the phone's list of voices can arrive a little late
+  if (VOICE_TTS) voiceTtsReady().then(() => { if (vkSel.isConnected) { vkSel.value = vkChosen() ? 'kareem' : 'phone'; vkPaint(); } });
   vkHave().then((h) => { if (h && voiceReplyOn && vkChosen() && vkState === 'off') vkStart().catch(() => {}); });
 
   // the reciter is the one chosen in «استماع»
@@ -38344,7 +38362,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>الضغط المطوّل على الشاشة يفتح الميكروفون</b> من أي موضع في التطبيق. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
