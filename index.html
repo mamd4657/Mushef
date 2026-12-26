@@ -171,6 +171,13 @@ body.search-open #freeAutoFab>#micFrame,body.search-open #autoFab>#micFrameBound
 /* the voice command's microphone, shown above the middle of the bottom bar */
 #voiceOverlay{position:absolute;left:50%;transform:translateX(-50%);bottom:100%;margin-bottom:10px;display:none;flex-direction:column;align-items:center;gap:8px;z-index:5;pointer-events:auto;width:max-content;max-width:92vw;}
 #voiceOverlay.show{display:flex;}
+#voiceReadBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom, 0px));z-index:9990;display:none;align-items:center;gap:8px;direction:rtl;max-width:92vw;box-sizing:border-box;padding:5px 8px;background:#0E4433;color:#E8B84B;border:2px solid #C9A227;border-radius:26px;font-family:sans-serif;font-weight:700;font-size:16px;box-shadow:0 3px 12px rgba(0,0,0,.35);}
+#voiceReadBar button{flex:0 0 auto;width:44px;height:44px;border:none;border-radius:50%;background:transparent;color:inherit;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
+#voiceReadBar svg{width:26px;height:26px;}
+#vrTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.voice-opt{display:flex;align-items:flex-start;gap:10px;font-family:sans-serif;font-size:16.5px;font-weight:700;line-height:1.6;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
+.voice-opt input{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#0E4433;}
+.voice-opt small{display:block;font-size:14.5px;}
 #voiceBubble{background:#FFFDF6;color:#0E4433;border:2px solid #0E4433;border-radius:14px;padding:7px 14px;font-family:sans-serif;font-weight:700;font-size:17px;line-height:1.5;text-align:center;max-width:88vw;box-shadow:0 3px 10px rgba(0,0,0,.25);direction:rtl;white-space:normal;}
 #voiceBubble .vb-hint{display:block;font-size:13.5px;font-weight:700;color:#7A6A3A;}
 #voiceBubble.err{border-color:#9B2C2C;color:#9B2C2C;}
@@ -30596,6 +30603,7 @@ function closeTextPopups() {
   if (getTapSelectedAyah() || ayahPopupEl.style.display !== 'none') { clearAyahTapSelection(); hideAyahPopup(); }
 }
 function handleTextTap(target) {
+  if (Date.now() - voiceDblAt < 400) return; // the second of two taps: it opened the microphone
   if (window.TajweedLive && TajweedLive.isOn() && TajweedLive.onTextTap(target)) return;
   const w = target && target.closest ? target.closest('.gharib') : null;
   const green = !!w && gharibOn && !w.closest('#swipeOverlay');
@@ -31888,6 +31896,13 @@ function handleAyahAudioEnded() {
     playAyah(t.surah, t.ayah);
     return;
   }
+  if (voiceRepeatLeft > 0 && reciteGlobalIndex !== null && searchIndex[reciteGlobalIndex]) {
+    // «كرر»: the same ayah again before going on (voice command)
+    voiceRepeatLeft--;
+    const c = searchIndex[reciteGlobalIndex];
+    playAyah(c.surah, c.ayah);
+    return;
+  }
   if (reciteMode === 'single') {
     stopRecitation();
     return;
@@ -31909,7 +31924,8 @@ function handleAyahAudioEnded() {
     contQueuePos++;
     const q = contQueue[contQueuePos];
     if (!q) { finishContPlan(); return; }
-    if (q[1] === 1) playWithBasmala(q[0], q[1]); else playAyah(q[0], q[1]);
+    const alone = orangePlan && orangePlan.kind === 'range' && orangePlan.a === orangePlan.b; // one ayah repeated
+    if (q[1] === 1 && !alone) playWithBasmala(q[0], q[1]); else playAyah(q[0], q[1]);
     return;
   }
   const next = searchIndex[reciteGlobalIndex + 1];
@@ -32010,6 +32026,7 @@ function startRecitation() {
 }
 
 function stopRecitation() {
+  voiceRepeatLeft = 0;
   reciteBasmalaThen = null;
   reciting = false;
   syncRecitePlayButtons();
@@ -32547,7 +32564,7 @@ function orangeDefaultPlan() {
   return { kind: 'surah', s: orangeSurah };
 }
 function syncOrangeRadios() {
-  const k = orangePlan ? (orangePlan.kind === 'list' || orangePlan.kind === 'surahs' ? null : orangePlan.kind) : orangeLastKind;
+  const k = orangePlan ? (orangePlan.kind === 'list' || orangePlan.kind === 'surahs' || VOICE_PLANS.includes(orangePlan.kind) ? null : orangePlan.kind) : orangeLastKind;
   document.querySelectorAll('input[name="rbSurahKind"]').forEach((r) => { r.checked = r.value === k; });
 }
 function setReciteBarVariant(v) {
@@ -32598,7 +32615,22 @@ function surahsAyahQueue(list) {
   (list || []).forEach((s) => { for (let a = 1; a <= (SURAH_AYAH_COUNT[s] || 0); a++) q.push([s, a]); });
   return q;
 }
+// the plans only a voice command makes: some ayahs of a surah (one after
+// another, the lot repeated), or the ayahs of a page
+const VOICE_PLANS = ['range', 'page', 'from'];
+function voicePlanQueue(plan) {
+  if (plan.kind === 'from') return null; // on and on from its ayah
+  const q = [];
+  if (plan.kind === 'page') {
+    if (!searchIndex) searchIndex = buildSearchIndex();
+    searchIndex.forEach((x) => { if (x.page === plan.p) q.push([x.surah, x.ayah]); });
+    return q;
+  }
+  for (let r = 0; r < (plan.rep || 1); r++) for (let a = plan.a; a <= plan.b; a++) q.push([plan.s, a]);
+  return q;
+}
 function startOrangePlan(plan) {
+  voiceRepeatLeft = 0;
   reciteBasmalaThen = null;
   reciteAudio.pause();
   reciteNavSurah = null; reciteViewDetached = false;
@@ -32612,6 +32644,9 @@ function startOrangePlan(plan) {
     contQueue = surahsAyahQueue(plan.list);
   } else if (plan.kind === 'juz') {
     contQueue = juzAyahQueue(plan.j);
+  } else if (VOICE_PLANS.includes(plan.kind)) {
+    contQueue = voicePlanQueue(plan);
+    first = [plan.s, plan.a];
   } else if (plan.kind === 'list') {
     const q = buildContListQueue(plan.items);
     if (typeof q === 'string') { toast(q); return; }
@@ -32623,14 +32658,15 @@ function startOrangePlan(plan) {
   if (contQueue) { if (!contQueue.length) return; first = contQueue[0]; }
   contPlanBuiltFor = 'orange';
   orangePlan = plan; orangeSession = true;
-  if (plan.kind !== 'list' && plan.kind !== 'surahs') {
+  if (plan.kind !== 'list' && plan.kind !== 'surahs' && !VOICE_PLANS.includes(plan.kind)) {
     orangeLastKind = plan.kind; store.set('orange-kind', plan.kind);
     if (plan.kind === 'time') { orangeLastMin = plan.min; store.set('orange-min', String(plan.min)); }
   }
   syncOrangeRadios();
   reciting = true;
   syncRecitePlayButtons();
-  playWithBasmala(first[0], first[1]);
+  if (plan.kind === 'range' && plan.a === plan.b && plan.a !== 1) playAyah(first[0], first[1]); // one ayah by itself
+  else playWithBasmala(first[0], first[1]);
 }
 function orangePlayToggle() {
   hideRbPicker();
@@ -33181,6 +33217,7 @@ async function renderBookReader() {
   if (db) db.addEventListener('click', () => downloadWholeBook(kind, db));
 }
 function closeBookReaderLayer() {
+  if (voiceRead && voiceRead.kind === 'book') voiceReadEnd();
   bookReaderEl.style.display = 'none';
 }
 function openBookReader(kind, surah, ayah, layerAlreadyPushed) {
@@ -34364,7 +34401,7 @@ const VOICE_KIND_RES = [
   { k: 'juz', re: /^(جزء|جز|جزو|جزي|اجزاء)$/ },
   { k: 'page', re: /^(صفحه|صفحات|صفح|ورقه)$/ },
   { k: 'duas', re: /^(دعاء|دعا|ادعيه|دعوات)$/ },
-  { k: 'saved', re: /^(محفوظات|محفوظه|محفوظاتي)$/ },
+  { k: 'saved', re: /^(محفوظات|محفوظه|محفوظ|محفوظاتي)$/ },
   { k: 'prev', re: /^(سابق|سابقه|قبل|قبلها|قبله|ماضي|ماضيه|الماضيه)$/ },
   { k: 'next', re: /^(لاحق|لاحقه|تالي|تاليه|بعد|بعدها|بعده|جاي|جايه|جايه|قادم|قادمه)$/ },
   { k: 'space', re: /^(مسافه|فراغ)$/ },
@@ -34442,6 +34479,9 @@ function voiceParse(raw) {
   const curS = () => (sidebarCurrent && sidebarCurrent.s) || surahAtPage(pageNum) || 1;
   const curJ = () => (sidebarCurrent && sidebarCurrent.j) || 1;
 
+  const more = voiceParseMore(raw, toks, curS);
+  if (more) return more;
+
   // «العودة إلى العام» / «الرجوع للختمة» / «الدخول إلى الختمة» / «الختمة»
   const mushafOf = (t) => { const m = t.match(/^(?:و|ف)?(?:ال|لل|ل|بال)?(عامه|عام|ختمه)$/); return m ? (m[1] === 'ختمه' ? 'khatma' : 'aam') : null; };
   if (kind === 'back' || kind === 'enter' || toks.length === 1 || (toks.length === 2 && toks.some((t) => /^(?:ال)?صفحه$/.test(t)))) {
@@ -34469,7 +34509,7 @@ function voiceParse(raw) {
     const q = words.join(' ').trim();
     if (!q) return { error: 'قل «بحث» ثم الكلمة أو العبارة' };
     const query = (lead ? ' ' : '') + q + (trail ? ' ' : '');
-    return { label: 'بحث: ' + q, run: () => voiceRunSearch(query) };
+    return { label: 'بحث: ' + q, run: () => voiceRunSearch(query).then(() => voiceSearchDone(query)) };
   }
   // استماع [سورة …] [قارئ]
   if (kind === 'listen') {
@@ -34535,7 +34575,7 @@ function voiceParse(raw) {
       if (num.v > max) return { error: 'سورة ' + SURAH_NAMES[sid] + ' آياتها ' + toArabicDigits(max) + ' فقط' };
       return { label: 'سورة ' + SURAH_NAMES[sid] + '، آية ' + toArabicDigits(num.v), run: () => voiceGoToAyah(sid, num.v) };
     }
-    return { label: 'سورة ' + SURAH_NAMES[sid], run: () => { closeSidebar(); goToSurahStart(sid); } };
+    return { label: 'سورة ' + SURAH_NAMES[sid], run: () => { closeSidebar(); goToSurahStart(sid); voiceCtx = 'ayah'; const it = voiceItem(sid, 1); voiceLastAyah = { s: sid, a: 1, p: it ? it.page : pageNum }; } };
   };
   const splitAyah = (tk) => {
     const ai = tk.findIndex((t) => voiceKind(t) === 'ayah');
@@ -34578,7 +34618,7 @@ function voiceParse(raw) {
     if (!pg || pg < 1 || pg > 604) return { error: 'قل رقم الصفحة من ١ إلى ٦٠٤' };
     return { label: 'صفحة ' + toArabicDigits(pg), run: () => { closeSidebar(); centerOn(pg); } };
   }
-  if (kind === 'stop') return { label: 'إيقاف', run: voiceRunStop };
+  if (kind === 'stop') return { label: 'إيقاف', silent: true, noSnap: true, run: voiceRunStop };
   if (kind === 'duas') return { label: 'دعاء', run: () => openSidebar('duas') };
   if (kind === 'saved') return { label: 'محفوظات', run: () => openSidebar('bookmarks') };
   // a surah's name alone («الكهف», «كهف»), optionally with «آية …»
@@ -34729,6 +34769,7 @@ function actArmRecitePaused(rc) {
       if (plan.kind === 'surah') { contQueue = []; for (let a = 1; a <= (SURAH_AYAH_COUNT[plan.s] || 0); a++) contQueue.push([plan.s, a]); }
       else if (plan.kind === 'surahs') contQueue = surahsAyahQueue(plan.list);
       else if (plan.kind === 'juz') contQueue = juzAyahQueue(plan.j);
+      else if (VOICE_PLANS.includes(plan.kind)) contQueue = voicePlanQueue(plan);
       else if (plan.kind === 'list') { const q = buildContListQueue(plan.items); contQueue = typeof q === 'string' ? null : q; }
       else contStopAt = Date.now() + plan.min * 60000;
       contPlanBuiltFor = 'orange';
@@ -34919,11 +34960,13 @@ function voiceRunClose() {
 // step as a search result.
 function voiceGoToAyah(s, a) {
   if (khatmaAsk(() => voiceGoToAyah(s, a))) return;
+  voiceCtx = 'ayah';
   if (!searchIndex) searchIndex = buildSearchIndex();
   const it = searchIndex.find((x) => x.surah === s && x.ayah === a);
   closeSidebar();
   if (!it) return;
   const change = it.page !== pageNum;
+  voiceLastAyah = { s, a, p: it.page };
   centerOn(it.page);
   const mark = () => {
     const first = String(it.text || '').trim().split(/\s+/).filter((w) => w && w !== '۞')[0] || '';
@@ -34977,7 +35020,9 @@ async function voiceRunSearch(query) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 function voiceRunStop() {
-  if (reciting) { stopRecitation(); return; }
+  if (voiceRead && !voiceRead.paused) { voiceReadPause(); return; }
+  if (voiceHeld && voiceHeld.k === 'read') { voiceHeld = null; return; } // already paused for the microphone
+  if (reciting) { if (reciteBarVariant === 'surah' && contStopAt) orangeTimeLeft = Math.max(0, contStopAt - Date.now()); stopRecitation(); return; }
   if (scrollEnabled()) { if (layoutMode === 'free') { freeTapPaused = false; pauseFreeAutoScroll(); } else if (autoPlaying) stopAutoScroll(); }
 }
 
@@ -35001,6 +35046,8 @@ function voiceShow(text, opts) {
   const el = voiceOverlayEl();
   const b = el.querySelector('#voiceBubble');
   b.classList.toggle('err', !!(opts && opts.err));
+  // a phone's screen reader says the reply itself when «الرد الصوتي» is off
+  b.setAttribute('aria-live', voiceReplyOn || (opts && opts.listening) ? 'off' : 'polite');
   b.innerHTML = text + (opts && opts.hint ? '<span class="vb-hint">' + opts.hint + '</span>' : '');
   el.querySelector('#voiceMic').classList.toggle('listening', !!(opts && opts.listening));
   el.classList.add('show');
@@ -35018,6 +35065,7 @@ function voiceCancel() {
   if (voiceRec) { try { voiceRec.abort(); } catch (e) { /* ignore */ } voiceRec = null; }
   const el = document.getElementById('voiceOverlay');
   if (el) el.classList.remove('show');
+  voiceReleaseSound();
 }
 // ---- working without the internet: speech turned into text on the phone
 // itself (Chrome's on-device recognition: processLocally + an Arabic
@@ -35057,7 +35105,8 @@ function startVoiceCommand() {
   const SR = voiceSR();
   if (voiceRec) { voiceCancel(); return; }
   const sess = ++voiceSession;
-  if (!SR) { voiceShow('الأوامر الصوتية غير متاحة في هذا المتصفح', { err: true }); voiceHide(3500); return; }
+  voiceHoldSound();
+  if (!SR) { voiceShow('الأوامر الصوتية غير متاحة في هذا المتصفح', { err: true }); voiceHide(3500); voiceReleaseSound(); return; }
   try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) { /* ignore */ }
   // first use while online: fetch the Arabic pack in the background, so
   // later commands work without the internet
@@ -35081,6 +35130,9 @@ function startVoiceCommand() {
     const base = finals[0].join(' ');
     return [((base + ' ' + interim).trim())];
   };
+  const fail = (msg) => {
+    if (voiceReplyOn) voiceSay(msg, () => { if (sess === voiceSession) voiceReleaseSound(); }); else voiceReleaseSound();
+  };
   function finish() {
     if (done || sess !== voiceSession) return;
     done = true;
@@ -35092,12 +35144,13 @@ function startVoiceCommand() {
     const main = texts()[0];
     if (main) cands.push(main);
     if (finals.alts) finals.alts.forEach((a) => { if (a && cands.indexOf(a) === -1) cands.push(a); });
-    if (!cands.length) { voiceShow('لم أسمع شيئاً', { err: true, hint: 'أعد المحاولة وتكلّم' }); voiceHide(3000); return; }
+    if (!cands.length) { voiceShow('لم أسمع شيئاً', { err: true, hint: 'أعد المحاولة وتكلّم' }); voiceHide(3000); fail('لم أسمع شيئاً'); return; }
     let act = null, firstErr = null;
     for (const c of cands) { const r = voiceParse(c); if (!r.error) { act = r; break; } if (!firstErr) firstErr = r.error; }
-    if (!act) { voiceShow(firstErr, { err: true }); voiceHide(4000); return; }
-    voiceShow('✓ ' + act.label);
-    voiceHide(1800);
+    if (!act) { voiceShow(firstErr, { err: true }); voiceHide(4000); fail(firstErr); return; }
+    voiceShow((act.long ? '' : '✓ ') + act.label);
+    voiceHide(act.long ? 7000 : 1800);
+    if (act.pre) act.pre();
     // let the «✓» show on screen first, then do the (sometimes heavy) work
     requestAnimationFrame(() => setTimeout(() => {
       const exec = () => {
@@ -35108,9 +35161,18 @@ function startVoiceCommand() {
         }
         try { act.run(); } catch (e) { voiceShow('تعذّر تنفيذ الأمر', { err: true }); voiceHide(3000); }
       };
+      const go = async () => {
+        // a command that goes somewhere: what covers the text is closed first
+        if (!act.noSnap) { await voiceUncover(); if (sess !== voiceSession) return; }
       // in صفحة الختمة a command that does something is done in الصفحة العامة (see khatmaAsk)
-      if (!act.noSnap && khatmaAsk(exec)) return;
-      exec();
+        if (act.noSnap || !khatmaAsk(exec)) exec();
+        // what was sounding carries on, unless the command changed it
+        if (voiceHeld && voiceHeld.k === 'read' && !act.info) voiceHeld = null;
+        voiceReleaseSound();
+      };
+      // with «الرد الصوتي» on, the command is said back before it is done
+      if (voiceReplyOn && !act.silent) voiceSay(act.say || act.label, () => { if (sess === voiceSession) go(); });
+      else go();
     }, 0));
   }
   rec.onresult = (ev) => {
@@ -35144,7 +35206,7 @@ function startVoiceCommand() {
     const heard = texts()[0];
     if (heard) {
       let ok = false;
-      try { ok = !voiceParse(heard).error; } catch (e) { ok = false; }
+      try { const g = voiceParse(heard); ok = !g.error && !g.partial; } catch (e) { ok = false; }
       if (ok) wait = interim ? VOICE_DONE_INTERIM_MS : VOICE_DONE_FINAL_MS;
     }
     silenceT = setTimeout(finish, wait);
@@ -35159,11 +35221,11 @@ function startVoiceCommand() {
     const msg = ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
       ? (VOICE_IOS && navigator.standalone ? 'لم تعمل الأوامر الصوتية هنا؛ افتح المصحف في Safari' : 'اسمح للتطبيق باستعمال الميكروفون') : ev.error === 'network'
       ? 'لا يوجد اتصال بالإنترنت، وهاتفك لا يحوّل الكلام إلى نص دون إنترنت' : (local ? 'تعذّر الاستماع دون إنترنت؛ أعد المحاولة' : 'تعذّر الاستماع (' + ev.error + ')');
-    voiceShow(msg, { err: true }); voiceHide(4000);
+    voiceShow(msg, { err: true }); voiceHide(4000); fail(msg);
   };
   rec.onend = () => { if (sess === voiceSession && !done) finish(); };
   voiceShow('تكلّم الآن…', { listening: true, hint: 'مثل: سورة الملك، جزء عشرة، استماع سورة يس' });
-  try { rec.start(); } catch (e) { voiceRec = null; voiceShow('تعذّر بدء الاستماع', { err: true }); voiceHide(3000); }
+  try { rec.start(); } catch (e) { voiceRec = null; voiceShow('تعذّر بدء الاستماع', { err: true }); voiceHide(3000); voiceReleaseSound(); }
 }
 // A long press (no click after it) runs fn - by default a voice command;
 // a normal tap keeps doing what the button's own click does.
@@ -35189,6 +35251,782 @@ function attachVoiceLongPress(el, fn) {
 }));
 attachVoiceLongPress(document.querySelector('#autoFab .fab-arrow-col'));
 
+// ---------------- الأوامر الصوتية: وظائف إضافية ----------------
+// Spoken replies, reading aloud (tafsir, meanings, duas, lists), finer
+// control of the listening, saving, the khatma's place, search by ear.
+// An ayah is heard from a reciter, not from the phone's own voice (which only
+// says the words quoted inside a tafsir or explained in the meanings).
+let voiceReplyOn = store.get('voice-reply') === 'on';     // every reply is spoken too
+let voiceDblOn = store.get('voice-dbltap') === 'on';      // two taps on the page open the microphone
+let voiceReadRate = parseFloat(store.get('voice-read-rate') || '1') || 1;
+let voiceSearch = null;   // { q, list, i }: the last search, for «النتيجة اللاحقة»
+let voiceCtx = 'ayah';    // what a bare «اللاحقة» / «السابقة» moves in: ayah | search | book
+let voiceLastAyah = null; // { s, a, p }: the ayah a command last pointed at
+
+// ---- the phone's voice ----
+let voiceTtsSess = 0, voiceTtsUtter = null, voiceTtsWarned = false;
+const VOICE_TTS = typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+if (VOICE_TTS) { try { speechSynthesis.getVoices(); } catch (e) { /* ignore */ } }
+function voiceArVoice() {
+  let v = [];
+  try { v = speechSynthesis.getVoices() || []; } catch (e) { v = []; }
+  const ar = v.filter((x) => /^ar\b|^ar[-_]/i.test(x.lang || ''));
+  return { any: v.length > 0, voice: ar.find((x) => x.localService) || ar[0] || null };
+}
+function voiceTtsStop() {
+  voiceTtsSess++;
+  if (VOICE_TTS) { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } }
+}
+// one short piece; done(true) when it was heard, done(false) if it couldn't be
+function voiceUtter(text, rate, done) {
+  const sess = voiceTtsSess;
+  const pick = VOICE_TTS ? voiceArVoice() : { any: false, voice: null };
+  if (!VOICE_TTS || (pick.any && !pick.voice)) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  voiceTtsUtter = u; // kept: some browsers drop the events of a forgotten one
+  if (pick.voice) u.voice = pick.voice;
+  u.lang = pick.voice ? pick.voice.lang.replace('_', '-') : 'ar-SA';
+  u.rate = rate || 1;
+  let over = false, started = false;
+  const end = (ok) => { if (over) return; over = true; clearTimeout(t1); clearTimeout(t2); if (sess === voiceTtsSess) done(ok); };
+  const t1 = setTimeout(() => { if (!started) end(false); }, 4000);
+  const t2 = setTimeout(() => { end(started); }, 8000 + text.length * 220 / (rate || 1));
+  u.onstart = () => { started = true; };
+  u.onend = () => end(true);
+  u.onerror = () => end(false);
+  try { speechSynthesis.speak(u); } catch (e) { end(false); }
+}
+function voiceNoTts() {
+  if (voiceTtsWarned) return;
+  voiceTtsWarned = true;
+  voiceShow('لا يوجد في الهاتف صوت عربي للقراءة', { err: true, hint: 'ثبّته من إعدادات الهاتف: «تحويل النص إلى كلام»، ثم اختر العربية' });
+  voiceHide(7000);
+}
+// a reply; then() runs after it whether or not it could be heard
+function voiceSay(text, then) {
+  voiceTtsStop();
+  const t = voiceSpeakable(text);
+  if (!t) { if (then) then(); return; }
+  voiceUtter(t, voiceReadRate, (ok) => { if (!ok) voiceNoTts(); if (then) then(); });
+}
+function voiceSpeakable(t) {
+  return String(t || '').replace(/<[^>]*>/g, ' ').replace(/[✓«»"“”﴿﴾*]/g, ' ').replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/لَّٰه/g, 'لَّه').replace(/ى[ً-ْ]*ٰ/g, 'ى').replace(/وٰ/g, 'ا').replace(/ٰ/g, 'ا').replace(/ٱ/g, 'ا').replace(/[ۖ-ۭـ]/g, '').replace(/#/g, '،').replace(/\s+/g, ' ').trim();
+}
+// ---- a long text, read piece by piece: it can be paused and carried on ----
+let voiceRead = null; // { chunks, i, paused, title, kind }
+function voiceChunks(paras) {
+  const out = [];
+  paras.forEach((p) => {
+    let cur = '';
+    const push = () => { if (cur.trim()) out.push(cur.trim()); cur = ''; };
+    voiceSpeakable(p).split(/(?<=[.؟!؛،:])\s+/).forEach((seg) => {
+      // a very long stretch without a stop is cut between words
+      while (seg.length > 220) {
+        let k = seg.lastIndexOf(' ', 200); if (k < 60) k = 200;
+        push(); out.push(seg.slice(0, k)); seg = seg.slice(k + 1);
+      }
+      if (cur && cur.length + seg.length > 180) push();
+      cur += (cur ? ' ' : '') + seg;
+    });
+    push();
+  });
+  return out;
+}
+function voiceReadStart(paras, title, kind) {
+  voiceAyahStop();
+  const chunks = voiceChunks(paras);
+  if (!chunks.length) return;
+  // a meaning is short: the recitation waits for it and then carries on;
+  // anything longer stops it («تابع» brings it back)
+  const back = kind === 'meaning' && reciting ? (voiceHeld || { k: 'recite', token: reciteRequestToken }) : null;
+  if (back) { try { reciteAudio.pause(); } catch (e) { /* ignore */ } } else if (reciting) { voiceRead = null; voiceRunStop(); }
+  voiceRead = { chunks, i: 0, paused: false, title: title || '', kind: kind || '', back };
+  voiceHeld = null;
+  voiceReadGo();
+}
+function voiceReadGo() {
+  const r = voiceRead;
+  if (!r) return;
+  voiceTtsStop();
+  r.paused = false;
+  paintVoiceRead();
+  const step = () => {
+    if (voiceRead !== r || r.paused) return;
+    if (r.i >= r.chunks.length) { voiceReadEnd(); return; }
+    voiceUtter(r.chunks[r.i], voiceReadRate, (ok) => {
+      if (voiceRead !== r || r.paused) return;
+      if (!ok) { voiceReadEnd(); voiceTtsWarned = false; voiceNoTts(); return; }
+      r.i++;
+      step();
+    });
+  };
+  step();
+}
+function voiceReadPause() { if (voiceRead && !voiceRead.paused) { voiceRead.paused = true; voiceTtsStop(); paintVoiceRead(); } }
+function voiceReadEnd() {
+  if (!voiceRead) return;
+  const back = voiceRead.back;
+  voiceRead = null; voiceTtsStop(); paintVoiceRead();
+  if (back) { voiceHeld = back; voiceReleaseSound(); }
+}
+// the small bar shown while something is being read: pause / carry on, close
+function paintVoiceRead() {
+  let el = document.getElementById('voiceReadBar');
+  if (!voiceRead) { if (el) el.style.display = 'none'; return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'voiceReadBar';
+    el.innerHTML = '<button type="button" id="vrToggle"></button><span id="vrTitle"></span><button type="button" id="vrClose" aria-label="إنهاء القراءة">✕</button>';
+    document.body.appendChild(el);
+    el.querySelector('#vrToggle').addEventListener('click', (e) => { e.stopPropagation(); if (voiceRead && voiceRead.paused) voiceReadGo(); else voiceReadPause(); });
+    el.querySelector('#vrClose').addEventListener('click', (e) => { e.stopPropagation(); voiceReadEnd(); });
+  }
+  el.style.display = 'flex';
+  el.querySelector('#vrTitle').textContent = voiceRead.title;
+  const b = el.querySelector('#vrToggle');
+  b.innerHTML = voiceRead.paused ? RECITE_PLAY_SVG : RECITE_PAUSE_SVG;
+  b.setAttribute('aria-label', voiceRead.paused ? 'متابعة القراءة' : 'إيقاف القراءة مؤقتاً');
+}
+// ---- one ayah in a reciter's voice, without touching the listening bar ----
+let voiceAyahAudio = null;
+function voiceAyahStop() { if (voiceAyahAudio) { try { voiceAyahAudio.pause(); } catch (e) { /* ignore */ } voiceAyahAudio = null; } }
+function voicePlayAyahOnce(s, a) {
+  voiceAyahStop();
+  // a reciter with a file for each ayah; his own whenever he has them
+  const own = RECITERS[currentReciter];
+  const r = own && reciterKind(own) !== 'segment' && own.everyayahFolder ? own : RECITERS_CATALOG.husary;
+  const au = voiceAyahAudio = new Audio(reciterEveryayahUrl(r, s, a));
+  au.playbackRate = reciteSpeed;
+  au.play().catch((e) => { if (voiceAyahAudio === au && !(e && e.name === 'AbortError')) toast('تعذّر تشغيل الآية؛ تحقق من الاتصال بالإنترنت'); });
+}
+
+// ---- while the microphone is open nothing else sounds; what was playing
+// carries on by itself afterwards unless the command changed it ----
+let voiceHeld = null; // { k: 'recite', token } | { k: 'read' }
+function voiceHoldSound() {
+  voiceHeld = null;
+  voiceAyahStop();
+  if (voiceRead && !voiceRead.paused) {
+    voiceHeld = { k: 'read' };
+    voiceReadPause();
+  } else if (reciting) {
+    voiceHeld = { k: 'recite', token: reciteRequestToken };
+    voiceTtsStop();
+    try { reciteAudio.pause(); } catch (e) { /* ignore */ }
+  } else voiceTtsStop();
+}
+function voiceReleaseSound() {
+  const h = voiceHeld;
+  voiceHeld = null;
+  if (!h) return;
+  if (h.k === 'recite') { if (reciting && h.token === reciteRequestToken && reciteAudio.paused) reciteAudio.play().catch(() => {}); }
+  else if (voiceRead && voiceRead.paused) voiceReadGo();
+}
+
+// the tafsir reader and the search results lie over the text: closed before
+// a command that moves in it (a page can't be laid out while hidden)
+async function voiceUncover() {
+  for (const [open, layer] of [[() => bookReaderEl.style.display !== 'none', closeBookReaderLayer], [() => searchPageEl.style.display === 'block', closeSearchPageLayer]]) {
+    if (!open() || backLayerStack.lastIndexOf(layer) === -1) continue;
+    const n = backLayerStack.length;
+    closeSpecificLayer(layer);
+    await voiceWaitLayers(n - 1);
+  }
+}
+
+// ---- two taps on the page = the microphone ----
+let voiceDblAt = 0; // when the last double tap was taken (its own tap is then ignored by the text)
+(() => {
+  let dn = null, last = null;
+  const CTRL = 'button, input, select, textarea, a, label, [role="button"], .surah-row, .tab, #autoFab, #freeAutoFab, #reciteModeBar, #floatingFrameBar, header';
+  window.addEventListener('pointerdown', (e) => { dn = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now(), ok: !(e.target.closest && e.target.closest(CTRL)) } : null; }, true);
+  window.addEventListener('pointercancel', () => { dn = null; last = null; }, true);
+  window.addEventListener('pointerup', (e) => {
+    const d = dn; dn = null;
+    if (!voiceDblOn || !d || !d.ok || Date.now() - d.t > 350 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) { last = null; return; }
+    const now = Date.now();
+    if (last && now - last.t < 420 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 90) {
+      last = null;
+      voiceDblAt = now;
+      setTimeout(() => {
+        closeTextPopups();
+        if (scrollMoving()) scrollPause();
+        if (!voiceRec) startVoiceCommand();
+      }, 30);
+      return;
+    }
+    last = { x: e.clientX, y: e.clientY, t: now };
+  }, true);
+  window.addEventListener('click', (e) => { if (Date.now() - voiceDblAt < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+})();
+
+// ---- where the reader is ----
+function voiceItem(s, a) { if (!searchIndex) searchIndex = buildSearchIndex(); return searchIndex.find((x) => x.surah === s && x.ayah === a) || null; }
+function voiceCurAyah() {
+  const vis = (el) => el && el.style.display && el.style.display !== 'none';
+  if (vis(bookReaderEl) && bookReaderSurah) return { s: bookReaderSurah, a: bookReaderAyah };
+  if (voiceCtx === 'search' && voiceSearch && voiceSearch.i >= 0 && searchPageEl.style.display === 'block') { const r = voiceSearch.list[voiceSearch.i]; return { s: r.surah, a: r.ayah }; }
+  const rp = reciting ? actRecitePos() : null;
+  if (rp) return { s: rp[0], a: rp[1] };
+  const sel = getTapSelectedAyah();
+  if (sel) return { s: sel.surah, a: sel.ayah };
+  // (the page counted as shown can be the one next to it)
+  if (voiceLastAyah && Math.abs(voiceLastAyah.p - pageNum) <= 1) return { s: voiceLastAyah.s, a: voiceLastAyah.a };
+  const k = mushafId === 'khatma' ? voiceKhatmaPos() : null;
+  if (k) return { s: k.s, a: k.a };
+  const f = firstAyahOnPage(Math.max(1, Math.min(604, realPage(pageNum))));
+  return f ? { s: f.surah, a: f.ayah } : { s: 1, a: 1 };
+}
+// the ayah the listening bar stands at is the one the reader is at
+function voiceLive() {
+  const p = reciteBarShowing() ? actRecitePos() : null;
+  if (!p) return false;
+  const c = voiceCurAyah();
+  return reciting || (c.s === p[0] && c.a === p[1]);
+}
+function voiceAyahName(s, a) { return 'سورة ' + SURAH_NAMES[s] + '، آية ' + toArabicDigits(a); }
+function voiceWhereText() {
+  const c = voiceCurAyah(), it = voiceItem(c.s, c.a);
+  return voiceAyahName(c.s, c.a) + '، صفحة ' + toArabicDigits(it ? it.page : pageNum) + '، الجزء ' + toArabicDigits(juzOfAyah(c.s, c.a)) + '، في ' + MUSHAF_NAMES[mushafId];
+}
+// the khatma's place, whichever of the two pages is open
+function voiceKhatmaPos() {
+  let p = mushafId === 'khatma' ? realPage(pageNum) : parseInt(store.get('last-page@khatma'), 10);
+  if (!(p >= 0)) return null;
+  p = Math.max(1, Math.min(604, p));
+  let at = null;
+  try { at = JSON.parse(store.get('khatma-ayah') || 'null'); } catch (e) { at = null; }
+  const it = at && voiceItem(at[0], at[1]);
+  if (it && it.page === p) return { p, s: at[0], a: at[1] };
+  const f = firstAyahOnPage(p) || firstAyahOnPage(p + 1);
+  return f ? { p, s: f.surah, a: f.ayah } : null;
+}
+function voiceKhatmaText() {
+  const k = voiceKhatmaPos();
+  if (!k) return 'لم تبدأ الختمة بعد';
+  const left = 604 - k.p;
+  return 'موضع الختمة: ' + voiceAyahName(k.s, k.a) + '، صفحة ' + toArabicDigits(k.p) + '، الجزء ' + toArabicDigits(juzOfAyah(k.s, k.a)) + '. والباقي ' + toArabicDigits(left) + ' صفحة';
+}
+function voiceSetKhatma(s, a) {
+  const it = voiceItem(s, a);
+  if (!it) return;
+  store.set('khatma-ayah', JSON.stringify([s, a]));
+  if (String(it.page) === store.get('last-page@khatma')) return;
+  store.set('last-page@khatma', String(it.page));
+  let h = [];
+  try { h = JSON.parse(store.get(ACT_KEY + '@khatma') || '[]') || []; } catch (e) { h = []; }
+  if (!Array.isArray(h)) h = [];
+  // listening on through the khatma keeps one step of its own, brought up to date
+  if (h.length && h[h.length - 1].kh) h.pop();
+  h.push({ t: Date.now(), p: it.page, lay: layoutMode, kh: 1 });
+  while (h.length > ACT_MAX) h.shift();
+  store.set(ACT_KEY + '@khatma', JSON.stringify(h));
+}
+// the listening's place is kept, so «تابع» works after the app was closed;
+// and listening to the khatma moves the khatma's place along
+reciteAudio.addEventListener('playing', () => {
+  if (reciting && voiceRead) voiceReadEnd(); // a recitation started: the reading makes way
+  if (!reciting || reciteBasmalaThen) return;
+  const p = actRecitePos();
+  if (!p) return;
+  store.set('voice-last-listen', JSON.stringify(p));
+  voiceLastAyah = { s: p[0], a: p[1], p: (searchIndex[reciteGlobalIndex] || {}).page };
+  if (reciteBarVariant === 'surah' && orangePlan && orangePlan.kind === 'from' && orangePlan.khatma && mushafId !== 'khatma') voiceSetKhatma(p[0], p[1]);
+});
+
+// ---- listening ----
+var voiceRepeatLeft = 0; // more times the present ayah is to be heard before going on
+function voicePlan(sid, plan) {
+  if (!searchIndex) searchIndex = buildSearchIndex();
+  closeSidebar();
+  const first = plan.kind === 'page' ? searchIndex.find((x) => x.page === plan.p) : plan.kind === 'juz' ? null : voiceItem(plan.s, plan.a || 1);
+  if (first && first.page !== pageNum) centerOn(first.page);
+  openSurahReciteBar(sid);
+  startOrangePlan(plan);
+}
+function voiceJumpTo(s, a) {
+  voiceRepeatLeft = 0;
+  reciteBasmalaThen = null;
+  syncContQueueTo(s, a);
+  if (!reciting) { reciting = true; syncRecitePlayButtons(); }
+  playAyah(s, a);
+}
+function voiceNeighbour(c, d) {
+  let s = c.s, a = c.a + d;
+  if (a < 1) { s--; if (s < 1) return null; a = SURAH_AYAH_COUNT[s]; }
+  else if (a > SURAH_AYAH_COUNT[s]) { s++; if (s > 114) return null; a = 1; }
+  return { s, a };
+}
+function voiceResume() {
+  if (voiceRead) { voiceHeld = null; voiceReadGo(); return; }
+  if (reciting) return; // it carries on by itself
+  if (reciteBarShowing() && actRecitePos()) {
+    if (reciteBarVariant === 'surah') orangePlayToggle(); else reciteModeBarPlayBtn.click();
+    return;
+  }
+  let p = null;
+  try { p = JSON.parse(store.get('voice-last-listen') || 'null'); } catch (e) { p = null; }
+  const c = p && voiceItem(p[0], p[1]) ? { s: p[0], a: p[1] } : voiceCurAyah();
+  if (khatmaAsk(() => voicePlan(c.s, { kind: 'range', s: c.s, a: c.a, b: SURAH_AYAH_COUNT[c.s], rep: 1 }))) return;
+  voicePlan(c.s, { kind: 'range', s: c.s, a: c.a, b: SURAH_AYAH_COUNT[c.s], rep: 1 });
+}
+function voiceMinutesOf(toks) {
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (/^(ساعه|ساعات|ساعتين)$/.test(t)) {
+      if (t === 'ساعتين') return { min: 120, i, used: 1 };
+      const p = toks[i - 1];
+      if (p === 'نصف' || p === 'نص') return { min: 30, i: i - 1, used: 2 };
+      if (p === 'ربع') return { min: 15, i: i - 1, used: 2 };
+      const n = p && voiceParseNumber([p]);
+      return n ? { min: n.v * 60, i: i - 1, used: 2 } : { min: 60, i, used: 1 };
+    }
+    if (/^(دقيقه|دقايق|دقيقتين)$/.test(t)) {
+      if (t === 'دقيقتين') return { min: 2, i, used: 1 };
+      for (let k = Math.max(0, i - 3); k < i; k++) {
+        const n = voiceParseNumber(toks.slice(k, i));
+        if (n && n.used === i - k) return { min: n.v, i: k, used: i - k + 1 };
+      }
+    }
+  }
+  return null;
+}
+function voiceTimesOf(toks) {
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i] === 'مرتين') return { n: 2, i, used: 1 };
+    if (/^(مره|مرات)$/.test(toks[i]) && i > 0) { const n = voiceParseNumber([toks[i - 1]]); if (n && n.v >= 1) return { n: Math.min(100, n.v), i: i - 1, used: 2 }; }
+  }
+  return null;
+}
+const voiceTimesText = (n) => (n === 2 ? 'مرتين' : toArabicDigits(n) + (n <= 10 ? ' مرات' : ' مرة'));
+const voiceMinText = (n) => (n === 2 ? 'دقيقتين' : toArabicDigits(n) + (n >= 3 && n <= 10 ? ' دقائق' : ' دقيقة'));
+const voiceCut = (toks, h) => (h ? toks.slice(0, h.i).concat(toks.slice(h.i + h.used)) : toks);
+
+// «[سورة] البقرة [آية] ٢٥٥», «آية الكرسي», «هذه الآية», nothing (= the ayah
+// the reader is at) -> { s, a } | { error }
+function voiceAyahRef(toks) {
+  const t = toks.filter((x) => !/^(هذه|هاي|هذي|هاذي|الحاليه|حاليه|من|في|علي|ل|الي)$/.test(x) && voiceKind(x) !== 'surah');
+  if (t.some((x) => /^(ال)?كرسي$/.test(x))) return { s: 2, a: 255 };
+  const dir = voiceWhichDir(t);
+  if (dir) return voiceNeighbour(voiceCurAyah(), dir === 'next' ? 1 : -1) || { error: 'لا توجد آية بعدها' };
+  const ai = t.findIndex((x) => voiceKind(x) === 'ayah');
+  const w = t.filter((x, i) => i !== ai);
+  const cur = voiceCurAyah();
+  if (!w.length) return cur;
+  let s = cur.s, num = w;
+  const sf = voiceFindSurah(w.map(voiceNameTok));
+  if (sf) { s = sf.s; num = w.slice(sf.i + sf.used); if (!num.length) return { s, a: 1, whole: true }; }
+  const n = voiceParseNumber(num);
+  if (!n || n.used !== num.length) return { error: 'لم أعرف الآية: ' + w.join(' ') };
+  if (n.v < 1 || n.v > SURAH_AYAH_COUNT[s]) return { error: 'سورة ' + SURAH_NAMES[s] + ' آياتها ' + toArabicDigits(SURAH_AYAH_COUNT[s]) + ' فقط' };
+  return { s, a: n.v };
+}
+
+// ---- تفسير / اللغة / الإعراب, read aloud ----
+function voiceHtmlParas(html) {
+  const d = document.createElement('div');
+  d.innerHTML = html;
+  // the ayah itself is left to the reciters; and the narrations' numbers aren't read
+  d.querySelectorAll('p.qa, i').forEach((e) => e.remove());
+  const ps = [...d.querySelectorAll('p, h4')].map((p) => p.textContent.trim()).filter(Boolean);
+  return ps.length ? ps : [d.textContent];
+}
+async function voiceRunBook(kind, s, a) {
+  closeSidebar();
+  voiceCtx = 'book';
+  if (bookReaderEl.style.display !== 'none' && bookReaderKind) { bookReaderKind = kind; bookReaderSurah = s; bookReaderAyah = a; bookIntroShown = false; renderBookReader(); }
+  else openBookReader(kind, s, a);
+  const book = BOOKS[kind], name = voiceAyahName(s, a);
+  let data;
+  try { data = await loadBookSurah(kind, s); } catch (e) { voiceSay('تعذّر تحميل ' + book.title + '. يلزم اتصال بالإنترنت أول مرة'); return; }
+  if (bookReaderKind !== kind || bookReaderSurah !== s || bookReaderAyah !== a || bookReaderEl.style.display === 'none') return;
+  const segs = data.s.filter((x) => x[0] <= a && a <= x[1] && x[book.col]);
+  let paras = [book.title + '، ' + name + '.'];
+  if (!segs.length) paras.push(voiceSpeakable(book.none));
+  else {
+    if (segs.length === 1 && segs[0][0] !== segs[0][1]) paras = [book.title + '، سورة ' + SURAH_NAMES[s] + '، من آية ' + segs[0][0] + ' إلى آية ' + segs[0][1] + '.'];
+    segs.forEach((x) => { paras = paras.concat(voiceHtmlParas(x[book.col])); });
+  }
+  voiceReadStart(paras, book.title + ' - ' + SURAH_NAMES[s] + ' ' + toArabicDigits(a), 'book');
+}
+
+// ---- معاني الكلمات ----
+// each explained phrase of an ayah, in ordinary spelling, with its meaning
+function voiceMeanings(s, a) {
+  const entries = gharibData().get(s + ':' + a);
+  const it = entries && voiceItem(s, a);
+  if (!it) return [];
+  const words = String((it.imla && it.imla.text) || it.text).split(' ').filter((w) => w && w !== '۞' && w !== '۩');
+  const st = words.map(ghSkel), lo = st.map(ghLoose);
+  let cur = 0;
+  return entries.map(([p, m]) => {
+    const t = p.replace(/ /g, ''), tl = p.split(' ').map(ghLoose).join('');
+    let r = null;
+    for (const [arr, tt, aff] of [[st, t, false], [lo, tl, false], [lo, tl, true]]) { r = ghFindRun(arr, tt, cur, aff) || ghFindRun(arr, tt, 0, aff); if (r) break; }
+    if (r) cur = r[1] + 1;
+    return { w: r ? words.slice(r[0], r[1] + 1).join(' ') : '', m };
+  }).filter((x) => x.w);
+}
+function voiceFindMeaning(word) {
+  const strip = (x) => ghLoose(ghSkel(voiceNorm(x))).replace(/^ل/, '');
+  const want = strip(word), exact = ghSkel(voiceNorm(word)).replace(/^ل/, '');
+  if (!want) return null;
+  const at = (s, a, strict) => {
+    for (const x of voiceMeanings(s, a)) {
+      if (x.w.split(' ').some((w) => (strict ? ghSkel(w).replace(/^[وف]?ل?/, '') === exact.replace(/^[وف]?ل?/, '') : strip(w) === want))) return Object.assign({ s, a }, x);
+    }
+    return null;
+  };
+  // nearest first: this ayah, this page, this surah, then the whole mushaf
+  const c = voiceCurAyah(), pg = (voiceItem(c.s, c.a) || {}).page;
+  const order = [[c.s, c.a]];
+  searchIndex.forEach((x) => { if (x.page === pg) order.push([x.surah, x.ayah]); });
+  for (let a = 1; a <= SURAH_AYAH_COUNT[c.s]; a++) order.push([c.s, a]);
+  for (const strict of [true, false]) for (const [s, a] of order) { const h = at(s, a, strict); if (h) return h; }
+  for (const strict of [true, false]) {
+    for (const [key, ents] of gharibData()) {
+      // a cheap look first; the ayah's words are only worked out on a likely hit
+      if (!ents.some(([p]) => p.split(' ').some((k) => ghLoose(k).indexOf(want) !== -1))) continue;
+      const [s, a] = key.split(':').map(Number);
+      const h = at(s, a, strict);
+      if (h) return h;
+    }
+  }
+  return null;
+}
+function voiceRunMeaningOf(word) {
+  const h = voiceFindMeaning(word);
+  if (!h) { const t = 'لم أجد معنى «' + word + '» في معاني الكلمات'; voiceShow(t, { err: true }); voiceHide(4500); voiceSay(t); return; }
+  voiceShow(escapeHtml(h.w) + ': ' + escapeHtml(h.m), { hint: voiceAyahName(h.s, h.a) });
+  voiceHide(9000);
+  voiceReadStart([h.w + '، أي: ' + h.m, 'في ' + voiceAyahName(h.s, h.a) + '.'], 'معنى ' + h.w, 'meaning');
+}
+function voiceRunMeanings(s, a) {
+  const list = voiceMeanings(s, a);
+  if (!list.length) { const t = 'لا توجد كلمات مشروحة في ' + voiceAyahName(s, a); voiceShow(t); voiceHide(4500); voiceSay(t); return; }
+  voiceReadStart(['معاني كلمات ' + voiceAyahName(s, a) + '.'].concat(list.map((x) => x.w + '، أي: ' + x.m + (/[.؟!]$/.test(x.m) ? '' : '.'))), 'المعاني - ' + SURAH_NAMES[s] + ' ' + toArabicDigits(a), 'meaning');
+}
+
+// ---- الأدعية ----
+const VOICE_DUA_RES = [/قبل/, /بعد/, /سجود|سجده/, /ختم/];
+async function voiceRunDua(i) {
+  if (sidebar.classList.contains('open')) { const n = backLayerStack.length; closeSidebar(); await voiceWaitLayers(n - 1); }
+  openSidebar('duas');
+  if (openDuaIndex !== i) toggleDua(i);
+  const d = DUAS[i];
+  voiceReadStart([d.title + '.'].concat(d.blocks.map((b) => b.text)), d.title, 'dua');
+}
+
+// ---- البحث بالسماع ----
+function voiceSearchDone(query) {
+  const list = runSearch(query);
+  voiceSearch = { q: query, list, i: -1 };
+  voiceCtx = 'search';
+  if (!voiceReplyOn) return;
+  if (!list.length) { voiceSay('لا توجد نتائج'); return; }
+  voiceSay('عدد النتائج ' + list.length, () => voiceRunResult(0));
+}
+function voiceRunResult(i) {
+  const v = voiceSearch, r = v.list[i];
+  v.i = i;
+  voiceCtx = 'search';
+  if (reciting) voiceRunStop();
+  voiceReadEnd();
+  const row = searchPageEl.style.display === 'block' ? searchResultsListEl.querySelectorAll('.search-result')[i] : null;
+  if (row) row.scrollIntoView({ block: 'center', behavior: 'instant' });
+  voiceSay('النتيجة ' + (i + 1) + ' من ' + v.list.length + '. ' + voiceAyahName(r.surah, r.ayah), () => voicePlayAyahOnce(r.surah, r.ayah));
+}
+function voiceOpenResult(i) {
+  const r = voiceSearch.list[i];
+  voiceSearch.i = i;
+  const row = searchPageEl.style.display === 'block' ? searchResultsListEl.querySelectorAll('.search-result')[i] : null;
+  voiceCtx = 'ayah';
+  voiceLastAyah = { s: r.surah, a: r.ayah, p: r.page };
+  if (row) row.click(); else voiceGoToAyah(r.surah, r.ayah);
+}
+
+// ---- المحفوظات ----
+// numbered as they stand in the list: the pages, then the ayahs
+function voiceSavedList() {
+  return bookmarks.slice().sort((a, b) => a.page - b.page).map((b) => ({ t: b.label, page: b.page }))
+    .concat(ayahBookmarks.slice().sort((a, b) => a.surah - b.surah || a.ayah - b.ayah).map((b) => ({ t: voiceAyahName(b.surah, b.ayah), s: b.surah, a: b.ayah })));
+}
+function voiceSavePage(p, name) {
+  const label = name || ('صفحة ' + toArabicDigits(p));
+  if (bookmarks.some((b) => b.page === p && b.label === label)) return;
+  bookmarks.push({ id: Date.now(), label, page: p });
+  saveBookmarks();
+  if (currentTab === 'bookmarks' && sidebar.classList.contains('open')) renderBookmarksTab();
+}
+
+const VOICE_HELP = [
+  'هذه أهم الأوامر الصوتية.',
+  'للاستماع: استماع سورة الملك. استماع سورة البقرة من آية مئة إلى آية مئة وعشرة. استماع جزء عم. وأثناء التلاوة: إيقاف، تابع، أعد، كرر ثلاث مرات، الآية اللاحقة، الآية السابقة، أسرع، أبطأ، القارئ الحصري، أوقف بعد نصف ساعة.',
+  'للانتقال: سورة الكهف. صفحة مئة. جزء عشرة. سورة البقرة آية مئتين. أين أنا.',
+  'للفهم: تفسير الآية. معاني الآية. معنى كلمة الصمد. الإعراب. اللغة.',
+  'للبحث: بحث الصابرين. ثم: النتيجة اللاحقة، افتح النتيجة.',
+  'للحفظ: احفظ الصفحة. احفظ الآية. محفوظات.',
+  'للختمة: موضع الختمة. استماع الختمة. احفظ موضع الختمة.',
+  'للأدعية: دعاء قبل التلاوة. دعاء بعد التلاوة. دعاء الختم.',
+];
+
+// The commands of this part; null = not one of them (voiceParse carries on)
+function voiceParseMore(raw, toks0, curS) {
+  const n = voiceNorm(raw);
+  // الرد الصوتي / النقرتان: switched on or off by voice too
+  if (/(^| )(ال)?رد(ود)? (ال)?صوتي(ه)?( |$)/.test(n) || /(^| )(ال)?رد بالصوت( |$)/.test(n)) {
+    const off = /ايقاف|اوقف|الغ|عطل|اطفي|بدون|بلا/.test(n);
+    return { label: off ? 'أُوقف الرد الصوتي' : 'شُغّل الرد الصوتي', noSnap: true, info: true, pre: () => setVoiceReply(!off), run: () => { if (currentTab === 'voice' && sidebar.classList.contains('open')) renderVoiceTab(); } };
+  }
+  const is = (t, re) => re.test(t) || re.test(voiceBase(t));
+  const RE = {
+    tafsir: /^(تفسير|فسر(ي|لي|ها)?|تفاسير)$/, irab: /^(اعراب|اعرب(ي|لي)?)$/, lugha: /^(لغه|لغويا)$/,
+    mean: /^(معني|معاني|معنا|يعني)$/, resume: /^(تابع(ي|وا|و)?|متابعه|اكمل(ي|وا|و)?|كمل(ي|وا|و)?|اكمال|واصل(ي|وا|و)?|استمر(ي|وا|و)?|استمرار|استانف|استيناف)$/,
+    again: /^(اعد(ي|ها|وا|و)?|اعيد(ي|ها|وا|و)?|عيد(ي|ها|وا|و)?|اعاده)$/, repeat: /^(كرر(ي|ها|وا|و)?|تكرار|تكرر)$/,
+    faster: /^(اسرع(ي|وا|و)?|سرع(ي|وا|و)?|تسريع|عجل)$/, slower: /^(ابطا|ابطي|ابطء|بطي(ي)?|بطء|ابطاء|تبطيء|تبطيه|تمهل|مهلك)$/, speed: /^(سرعه)$/,
+    where: /^(اين|وين|فين|موضع(ي)?|موقع(ي)?|مكان(ي)?)$/, save: /^(ا?حفظ(ي|وا|و|لي|ها)?|خزن|تخزين)$/,
+    result: /^(نتيجه|نتايج|النتيجه|النتايج)$/, help: /^(مساعده|ساعد(ني|يني)?|تعليمات|اوامر)$/, change: /^(غير(ي)?|بدل(ي)?|تغيير|تبديل)$/,
+    khatma: /^(ختمه|الختمه|للختمه|ختمتي|بالختمه)$/,
+  };
+  let toks = toks0.slice();
+  // «اقرأ التفسير», «سمّعني معاني الآية»: the reading word only leads in
+  const leads = (t) => ['tafsir', 'irab', 'lugha', 'mean', 'result', 'help'].some((k) => is(t, RE[k])) || voiceKind(t) === 'duas' || voiceKind(t) === 'saved';
+  if (toks.length > 1 && voiceKind(toks[0]) === 'listen' && leads(toks[1])) toks = toks.slice(1);
+  if (toks.length > 1 && toks[0] === 'ما' && is(toks[1], RE.mean)) toks = toks.slice(1);
+  const h = toks[0], rest = toks.slice(1), kind = voiceKind(h);
+  const hasK = toks.some((t) => is(t, RE.khatma));
+
+  // ---- الختمة ----
+  if (hasK && !(kind === 'duas')) {
+    if (kind === 'listen') {
+      if (!voiceKhatmaPos()) return { error: 'لم تبدأ الختمة بعد' };
+      return { label: 'استماع الختمة من موضعها', run: () => { const k = voiceKhatmaPos(); voicePlan(k.s, { kind: 'from', s: k.s, a: k.a, khatma: 1 }); } };
+    }
+    if (kind === 'back' && toks.some((t) => is(t, RE.where))) {
+      let old = null;
+      try { old = JSON.parse(store.get('khatma-prev') || 'null'); } catch (e) { old = null; }
+      if (!old) return { error: 'لا يوجد موضع سابق للختمة' };
+      if (mushafId === 'khatma') return { error: 'قل هذا الأمر من الصفحة العامة' };
+      return { label: 'عاد موضع الختمة إلى ' + voiceAyahName(old[0], old[1]), info: true, noSnap: true, run: () => voiceSetKhatma(old[0], old[1]) };
+    }
+    if (is(h, RE.save) || /^(ضع|حط|ثبت|انقل)(ي)?$/.test(h)) {
+      if (mushafId === 'khatma') return { label: 'أنت في صفحة الختمة، وموضعها محفوظ تلقائياً', info: true, noSnap: true, run: () => {} };
+      const c = voiceCurAyah();
+      return { label: 'حُفظ موضع الختمة: ' + voiceAyahName(c.s, c.a), info: true, noSnap: true, run: () => {
+        const o = voiceKhatmaPos();
+        if (o) store.set('khatma-prev', JSON.stringify([o.s, o.a]));
+        voiceSetKhatma(c.s, c.a);
+      } };
+    }
+    if (is(h, RE.where) || toks.some((t) => /^(وصلت|كم|باقي|بقي|الباقي)$/.test(t))) return { label: voiceKhatmaText(), info: true, long: true, noSnap: true, run: () => {} };
+    return null;
+  }
+
+  // ---- where / help ----
+  if (is(h, RE.where)) return { label: voiceWhereText(), info: true, long: true, noSnap: true, run: () => {} };
+  if (is(h, RE.help)) return { label: 'مساعدة', silent: true, noSnap: true, run: () => { if (!voiceReplyOn) openSidebar('voice'); voiceReadStart(VOICE_HELP, 'الأوامر الصوتية', 'help'); } };
+
+  // ---- التفسير واللغة والإعراب ----
+  for (const k of ['tafsir', 'irab', 'lugha']) {
+    if (!is(h, RE[k])) continue;
+    const ref = voiceAyahRef(rest.filter((t) => !is(t, /^(برهان|قران)$/)));
+    if (ref.error) return ref;
+    return { label: BOOKS[k].title + ': ' + voiceAyahName(ref.s, ref.a), silent: true, partial: !rest.length, noSnap: true, run: () => voiceRunBook(k, ref.s, ref.a) };
+  }
+  // ---- المعاني ----
+  if (is(h, RE.mean)) {
+    const w = rest.filter((t) => !/^(ال)?كلم(ه|ات)$/.test(t));
+    const wordAsked = rest.some((t) => /^(ال)?كلمه$/.test(t)) && w.length;
+    if (!wordAsked && (!w.length || w.some((t) => voiceKind(t) === 'ayah' || voiceKind(t) === 'surah' || voiceKind(t) === 'next' || voiceKind(t) === 'prev'))) {
+      const ref = voiceAyahRef(w);
+      if (ref.error) return ref;
+      return { label: 'معاني ' + voiceAyahName(ref.s, ref.a), silent: true, partial: !rest.length, noSnap: true, run: () => voiceRunMeanings(ref.s, ref.a) };
+    }
+    const said = String(raw).trim().split(/\s+/).slice(-w.length).join(' ');
+    return { label: 'معنى: ' + said, silent: true, noSnap: true, keepBubble: true, run: () => voiceRunMeaningOf(said) };
+  }
+
+  // ---- التلاوة: متابعة، إعادة، تكرار، سرعة، آية لاحقة ----
+  if (is(h, RE.resume) && !rest.some((t) => voiceKind(t) === 'surah')) return { label: 'متابعة', noSnap: true, silent: true, run: voiceResume };
+  if (is(h, RE.again) || is(h, RE.repeat)) {
+    const tm = voiceTimesOf(rest);
+    const times = tm ? tm.n : (is(h, RE.repeat) ? repeatCount : 1);
+    if (is(h, RE.again) && voiceRead && !rest.some((t) => voiceKind(t) === 'ayah')) return { label: 'إعادة القراءة', silent: true, noSnap: true, run: () => { voiceRead.i = 0; voiceHeld = null; voiceReadGo(); } };
+    const r2 = voiceCut(rest, tm);
+    const ref = voiceAyahRef(r2);
+    if (ref.error) return ref;
+    const live = voiceLive() && !r2.some((t) => /\d/.test(t) || voiceParseNumber([t]));
+    return { label: (is(h, RE.repeat) || times > 1 ? 'تكرار ' : 'إعادة ') + voiceAyahName(ref.s, ref.a) + (times > 1 ? '، ' + voiceTimesText(times) : ''), noSnap: live, partial: is(h, RE.repeat) && !tm,
+      run: () => { if (live) { voiceJumpTo(ref.s, ref.a); voiceRepeatLeft = times - 1; } else voicePlan(ref.s, { kind: 'range', s: ref.s, a: ref.a, b: ref.a, rep: times }); } };
+  }
+  const fast = toks.some((t) => is(t, RE.faster)), slow = toks.some((t) => is(t, RE.slower));
+  if ((fast || slow || is(h, RE.speed)) && !['search', 'surah', 'listen'].includes(kind)) {
+    const normal = !fast && !slow;
+    if (normal && !rest.some((t) => /^(ال)?(عادي|عاديه|طبيعيه|اصليه)$/.test(t))) return { error: 'قل: أسرع، أو أبطأ، أو سرعة عادية' };
+    const reading = !!voiceRead;
+    const now = reading ? voiceReadRate : reciteSpeed;
+    const v = normal ? 1 : Math.max(0.5, Math.min(2, Math.round((now + (fast ? 0.2 : -0.2)) * 10) / 10));
+    return { label: (reading ? 'سرعة القراءة ' : 'سرعة التلاوة ') + toArabicDigits(v.toFixed(1)), info: true, noSnap: true,
+      say: normal ? 'سرعة عادية' : (fast ? 'أسرع' : 'أبطأ'),
+      pre: () => { if (reading) { voiceReadRate = v; store.set('voice-read-rate', String(v)); } else adjustReciteSpeed(v - reciteSpeed); }, run: () => {} };
+  }
+  const dir = voiceWhichDir([h]) || (kind === 'ayah' ? voiceWhichDir(rest) : null) || (is(h, RE.result) ? voiceWhichDir(rest) : null);
+  // ---- نتائج البحث ----
+  if (is(h, RE.result) || (dir && toks.length === 1 && voiceCtx === 'search' && voiceSearch)) {
+    if (!voiceSearch || !voiceSearch.list.length) return { error: 'لا توجد نتائج بحث' };
+    const L = voiceSearch.list.length;
+    let i = Math.max(0, voiceSearch.i);
+    if (dir) i = voiceSearch.i + (dir === 'next' ? 1 : -1);
+    else { const num = voiceParseNumber(rest); if (num) i = num.v - 1; }
+    if (i < 0) return { error: 'هذه أول نتيجة' };
+    if (i >= L) return { error: 'هذه آخر نتيجة، وعدد النتائج ' + toArabicDigits(L) };
+    if (/(^| )(افتح|اذهب|انتقل|روح|ودني|وديني)/.test(n)) return { label: 'فتح النتيجة: ' + voiceAyahName(voiceSearch.list[i].surah, voiceSearch.list[i].ayah), run: () => voiceOpenResult(i) };
+    return { label: 'النتيجة ' + toArabicDigits(i + 1) + ' من ' + toArabicDigits(L), silent: true, noSnap: true, run: () => voiceRunResult(i) };
+  }
+  if (dir && toks.length === 1 && voiceCtx === 'book' && bookReaderEl.style.display !== 'none') {
+    const c = voiceNeighbour({ s: bookReaderSurah, a: bookReaderAyah }, dir === 'next' ? 1 : -1);
+    if (c) return { label: BOOKS[bookReaderKind].title + ': ' + voiceAyahName(c.s, c.a), silent: true, noSnap: true, run: () => voiceRunBook(bookReaderKind, c.s, c.a) };
+  }
+  if (dir && (kind === 'ayah' || toks.length === 1)) {
+    const c = voiceNeighbour(voiceCurAyah(), dir === 'next' ? 1 : -1);
+    if (!c) return { error: dir === 'next' ? 'هذه آخر آية' : 'هذه أول آية' };
+    const live = voiceLive();
+    return { label: voiceAyahName(c.s, c.a), noSnap: live, run: () => { voiceCtx = 'ayah'; if (live) voiceJumpTo(c.s, c.a); else voiceGoToAyah(c.s, c.a); } };
+  }
+  if (kind === 'ayah' && rest.some((t) => /^(ال)?كرسي$/.test(t))) return { label: 'آية الكرسي', run: () => voiceGoToAyah(2, 255) };
+
+  // ---- إيقاف بعد مدة ----
+  if (kind === 'stop' && rest.length) {
+    const m = voiceMinutesOf(rest);
+    if (m) {
+      if (!reciting) return { error: 'لا توجد تلاوة تعمل الآن' };
+      return { label: 'تتوقف التلاوة بعد ' + voiceMinText(m.min), info: true, noSnap: true, run: () => { contStopAt = Date.now() + m.min * 60000; } };
+    }
+    if (rest.some((t) => /^بعد$/.test(t))) return { error: 'قل المدة، مثل: أوقف بعد نصف ساعة' };
+  }
+
+  // ---- القارئ ----
+  const saysReciter = /(^| )(ال|لل)?قاري( |$)/.test(n);
+  if (is(h, RE.change) || saysReciter) {
+    const rec = voiceFindReciter(toks.filter((t) => !is(t, /^قاري$/) && !is(t, RE.change)));
+    if (rec && kind !== 'listen') return { label: 'القارئ ' + RECITERS[rec.id].name, info: true, noSnap: true, run: () => {
+      if (activeReciterIds.indexOf(rec.id) === -1) { activeReciterIds.push(rec.id); saveActiveReciterIds(); }
+      setCurrentReciter(rec.id);
+      const p = reciting ? actRecitePos() : null;
+      if (p) { reciteBasmalaThen = null; playAyah(p[0], p[1]); }
+    } };
+    if (!rec && is(h, RE.change)) return { error: 'لم أعرف القارئ' };
+  }
+
+  // ---- الحفظ والمحفوظات ----
+  if (is(h, RE.save)) {
+    if (rest.some((t) => voiceKind(t) === 'ayah')) {
+      const ref = voiceAyahRef(rest);
+      if (ref.error) return ref;
+      const had = ayahBookmarks.some((b) => b.surah === ref.s && b.ayah === ref.a);
+      return { label: (had ? 'محفوظة من قبل: ' : 'حُفظت ') + voiceAyahName(ref.s, ref.a), info: true, noSnap: true, run: () => { if (!had) addAyahBookmark(ref.s, ref.a); } };
+    }
+    if (rest.some((t) => voiceKind(t) === 'page')) {
+      const m = String(raw).match(/(?:باسم|بإسم|بأسم)\s+(.+)$/);
+      const p = realPage(pageNum);
+      if (isDuaPage(p)) return { error: 'هذه صفحة دعاء' };
+      return { label: 'حُفظت صفحة ' + toArabicDigits(p) + (m ? ' باسم ' + escapeHtml(m[1].trim()) : ''), info: true, partial: !m, noSnap: true, run: () => voiceSavePage(p, m ? m[1].trim() : '') };
+    }
+    return { error: 'قل: احفظ الصفحة، أو احفظ الآية' };
+  }
+  if (kind === 'saved') {
+    const list = voiceSavedList();
+    const num = rest.length ? voiceParseNumber(rest) : null;
+    if (num) {
+      const x = list[num.v - 1];
+      if (!x) return { error: 'عدد المحفوظات ' + toArabicDigits(list.length) };
+      return { label: escapeHtml(x.t), run: () => { if (x.s) voiceGoToAyah(x.s, x.a); else { closeSidebar(); centerOn(x.page); } } };
+    }
+    return { label: 'محفوظات', silent: true, partial: true, run: () => {
+      openSidebar('bookmarks');
+      if (voiceReplyOn) voiceReadStart(list.length ? ['المحفوظات ' + list.length + '. قل: محفوظ، ثم رقمه.'].concat(list.map((x, i) => (i + 1) + '، ' + x.t + '.')) : ['لا توجد محفوظات بعد'], 'المحفوظات', 'saved');
+    } };
+  }
+
+  // ---- الأدعية ----
+  if (kind === 'duas') {
+    const t = rest.join(' ');
+    const i = VOICE_DUA_RES.findIndex((re) => re.test(t));
+    if (i !== -1 && DUAS[i]) return { label: 'دعاء: ' + DUAS[i].title, silent: true, run: () => voiceRunDua(i) };
+    return { label: 'دعاء', silent: true, partial: true, run: () => { openSidebar('duas'); if (voiceReplyOn) voiceReadStart(['الأدعية: ' + DUAS.map((d) => d.title).join('، ') + '. قل مثلاً: دعاء قبل التلاوة.'], 'الأدعية', 'dua'); } };
+  }
+
+  // ---- استماع: آيات، صفحة، جزء، ومدة ----
+  if (kind === 'listen') {
+    let r = rest;
+    const mins = voiceMinutesOf(r); r = voiceCut(r, mins);
+    const tm = voiceTimesOf(r); r = voiceCut(r, tm);
+    r = r.filter((t) => !is(t, RE.repeat));
+    const rec = voiceFindReciter(r.filter((t) => t.length > 1));
+    const timed = (act) => {
+      if (!mins || act.error) return act;
+      const run = act.run;
+      act.label += '، ' + voiceMinText(mins.min);
+      act.run = () => { run(); contStopAt = Date.now() + mins.min * 60000; };
+      return act;
+    };
+    const useRec = () => { if (rec) { if (activeReciterIds.indexOf(rec.id) === -1) { activeReciterIds.push(rec.id); saveActiveReciterIds(); } setCurrentReciter(rec.id); } };
+    const cutRec = () => { if (!rec) return r; const rr = r.filter((t) => t.length > 1); return rr.slice(0, rec.i).concat(rr.slice(rec.i + rec.used)); };
+    const by = rec ? ' - ' + RECITERS[rec.id].name : '';
+    const kinds = r.map(voiceKind);
+    if (kinds.includes('juz')) {
+      const w = cutRec().filter((t) => voiceKind(t) !== 'juz');
+      const nm = VOICE_JUZ_NAMES[w.slice(0, 2).join(' ')] || VOICE_JUZ_NAMES[w[0]];
+      const num = nm ? { v: nm } : voiceParseNumber(w);
+      const c = voiceCurAyah(), d = voiceWhichDir(w);
+      const j = num ? num.v : juzOfAyah(c.s, c.a) + (d === 'next' ? 1 : d === 'prev' ? -1 : 0);
+      if (!(j >= 1 && j <= 30)) return { error: 'قل رقم الجزء من ١ إلى ٣٠' };
+      return timed({ label: 'استماع: الجزء ' + toArabicDigits(j) + by, run: () => { useRec(); const st = JUZ_START[j]; centerOn(voiceItem(st[0], st[1]).page); voicePlan(st[0], { kind: 'juz', j }); } });
+    }
+    if (kinds.includes('page')) {
+      const w = cutRec().filter((t) => voiceKind(t) !== 'page' && !/^(هذه|الحاليه)$/.test(t));
+      const num = voiceParseNumber(w), d = voiceWhichDir(w);
+      const cp = Math.max(1, Math.min(604, realPage(pageNum)));
+      const p = num ? num.v : cp + (d === 'next' ? 1 : d === 'prev' ? -1 : 0);
+      if (!(p >= 1 && p <= 604)) return { error: 'قل رقم الصفحة من ١ إلى ٦٠٤' };
+      const f = firstAyahOnPage(p);
+      if (!f) return { error: 'لا تبدأ آية في صفحة ' + toArabicDigits(p) };
+      return timed({ label: 'استماع: صفحة ' + toArabicDigits(p) + by, run: () => { useRec(); voicePlan(f.surah, { kind: 'page', p }); } });
+    }
+    const here = r.some((t) => /^(هنا|هون)$/.test(t));
+    if (kinds.includes('ayah') || here || r.some((t) => /^(ال)?كرسي$/.test(t))) {
+      const w = cutRec();
+      const from = w.includes('من') || here;
+      const cutAt = w.findIndex((t) => VOICE_RANGE_WORDS.has(t));
+      const A = voiceAyahRef((cutAt === -1 ? w : w.slice(0, cutAt)).filter((t) => t !== 'هنا' && t !== 'هون'));
+      if (A.error) return A;
+      let b = from ? SURAH_AYAH_COUNT[A.s] : A.a;
+      if (cutAt !== -1) {
+        const e = w.slice(cutAt + 1).filter((t) => voiceKind(t) !== 'ayah');
+        if (!e.length) return { error: 'قل رقم الآية الأخيرة' };
+        if (e.some((t) => /^(اخر|اخير|نهايه|الاخير|النهايه|اخرها)$/.test(t))) b = SURAH_AYAH_COUNT[A.s];
+        else { const m = voiceParseNumber(e); if (!m || m.v < A.a || m.v > SURAH_AYAH_COUNT[A.s]) return { error: 'رقم الآية الأخيرة غير صحيح' }; b = m.v; }
+      }
+      const rep = tm ? tm.n : 1;
+      const lbl = 'سورة ' + SURAH_NAMES[A.s] + (A.a === b ? '، آية ' + toArabicDigits(A.a) : '، من آية ' + toArabicDigits(A.a) + ' إلى ' + toArabicDigits(b));
+      return timed({ label: 'استماع: ' + lbl + (rep > 1 ? '، ' + voiceTimesText(rep) : '') + by, run: () => { useRec(); voicePlan(A.s, { kind: 'range', s: A.s, a: A.a, b, rep }); } });
+    }
+    // a surah as before, only with a time limit
+    if (mins) { const act = voiceParse(['استماع'].concat(r).join(' ')); return act.error ? act : timed(act); }
+  }
+  // a reciter's name alone
+  if (!kind && toks.length <= 3 && !voiceFindSurah(toks.map(voiceNameTok))) {
+    const rec = voiceFindReciter(toks);
+    if (rec && rec.used === toks.length) return voiceParseMore('غير القارئ ' + toks.join(' '), ['غير', 'القاري'].concat(toks), curS);
+  }
+  return null;
+}
+function setVoiceReply(on) {
+  voiceReplyOn = !!on; voiceTtsWarned = false;
+  store.set('voice-reply', on ? 'on' : 'off');
+}
+
 // ---- the «أوامر صوتية» tab ----
 function renderVoiceTab() {
   sidebarBody.innerHTML = '';
@@ -35203,6 +36041,14 @@ function renderVoiceTab() {
   intro.style.cssText = 'font-family:sans-serif;font-size:16.5px;font-weight:700;padding:2px 4px 10px;line-height:1.7;';
   intro.textContent = 'انقر على زر الميكروفون في وسط الشريط السفلي (أو اضغط مطوّلاً على سهم التمرير في الوضع القياسي)، فيظهر الميكروفون فوق الشريط. قل الأمر، ثم اسكت قليلاً، فيُنفَّذ. ويطلب الهاتف إذن الميكروفون أول مرة.';
   sidebarBody.appendChild(intro);
+
+  const optBox = document.createElement('div');
+  optBox.style.cssText = 'margin:0 0 12px;';
+  optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
+    '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الصفحة تفتحان الميكروفون<small>نقرتان متتاليتان في أي موضع من النص، دون البحث عن زر الميكروفون.</small></span></label>';
+  optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
+  optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
+  sidebarBody.appendChild(optBox);
 
   // the preset surah for «استماع» (the reciter is the one chosen in «استماع»)
   const pre = document.createElement('div');
@@ -35253,6 +36099,28 @@ function renderVoiceTab() {
     ['استماع + قارئ', 'تلاوة السورة المحددة مسبقاً بالقارئ الذي تذكره، باسمه الكامل أو المشهور.', 'استماع المنشاوي، استماع عبد الباسط'],
     ['استماع + أكثر من سورة', 'تلاوة السور التي تذكرها واحدة بعد أخرى بالترتيب الذي قلته، أو كل السور من الأولى إلى الثانية إذا قلت «من … إلى …» أو «حتى»، ويمكن ذكر القارئ معها.', 'استماع الملك والقلم والحاقة، استماع يس ثم الرحمن، استماع من سورة الملك إلى سورة الناس، استماع الإخلاص والمعوذتين'],
     ['استماع + سورة + قارئ', 'تلاوة السورة والقارئ اللذين تذكرهما.', 'استماع سورة يس الحصري'],
+    ['استماع + آيات', 'تلاوة آية واحدة، أو من آية إلى آخر السورة إذا قلت «من آية»، أو من آية إلى آية. ويمكن ذكر عدد المرات والقارئ.', 'استماع آية الكرسي، استماع سورة البقرة من آية مئة، استماع سورة الملك من آية واحد إلى آية خمسة ثلاث مرات'],
+    ['استماع + جزء أو صفحة', 'تلاوة الجزء أو الصفحة. و«استماع الصفحة» للمعروضة.', 'استماع جزء عم، استماع صفحة مئة'],
+    ['استماع + مدة', 'تتوقف التلاوة بعد المدة. ويصح أثناء التلاوة: «أوقف بعد نصف ساعة».', 'استماع سورة البقرة نصف ساعة'],
+    ['تابع', 'متابعة التلاوة أو القراءة من حيث توقفت، ولو بعد إغلاق التطبيق.', 'تابع، أكمل، واصل'],
+    ['أعد / كرر', 'إعادة الآية التي تُتلى ثم المضي بعدها، أو تكرارها بالعدد الذي تقوله.', 'أعد الآية، كرر ثلاث مرات'],
+    ['الآية اللاحقة / السابقة', 'الانتقال آية واحدة. وإن كانت التلاوة تعمل انتقلت معها.', 'الآية اللاحقة، السابقة'],
+    ['أسرع / أبطأ', 'سرعة التلاوة، أو سرعة القراءة إن كان التطبيق يقرأ التفسير أو غيره.', 'أسرع، أبطأ، سرعة عادية'],
+    ['القارئ + اسمه', 'تغيير القارئ، ولو أثناء التلاوة.', 'القارئ الحصري'],
+    ['أين أنا', 'السورة والآية والصفحة والجزء.', 'أين أنا، وين أنا'],
+    ['تفسير', 'فتح تفسير البرهان وقراءته بصوت الهاتف، للآية الحالية أو التي تذكرها.', 'تفسير الآية، تفسير سورة الملك آية ثلاثة، التفسير اللاحق'],
+    ['اللغة / الإعراب', 'قراءة اللغة أو الإعراب من مجمع البيان للآية.', 'إعراب الآية'],
+    ['معاني الآية', 'قراءة معاني الكلمات المشروحة في الآية.', 'معاني الآية، معاني سورة الناس آية أربعة'],
+    ['معنى كلمة …', 'معنى الكلمة من الآية أو الصفحة أو السورة، ثم من المصحف كله.', 'معنى كلمة الصمد'],
+    ['النتيجة اللاحقة / السابقة', 'بعد البحث: سماع موضع النتيجة ثم الآية بصوت القارئ. و«افتح النتيجة» تنقل إليها.', 'النتيجة اللاحقة، نتيجة خمسة، افتح النتيجة'],
+    ['احفظ الصفحة / احفظ الآية', 'الحفظ في المحفوظات. ويمكن تسمية الصفحة.', 'احفظ الآية، احفظ الصفحة باسم المراجعة'],
+    ['محفوظ + رقمه', 'فتح المحفوظ برقمه في القائمة: الصفحات أولاً ثم الآيات.', 'محفوظ اثنين'],
+    ['موضع الختمة', 'أين وصلت الختمة وكم بقي منها، دون الانتقال إليها.', 'موضع الختمة، أين وصلت الختمة'],
+    ['استماع الختمة', 'التلاوة من موضع الختمة، ويتقدّم موضعها مع التلاوة.', 'استماع الختمة'],
+    ['احفظ موضع الختمة', 'نقل موضع الختمة إلى الآية الحالية من الصفحة العامة. و«ارجع موضع الختمة» يعيده كما كان.', 'احفظ موضع الختمة'],
+    ['دعاء + اسمه', 'فتح الدعاء وقراءته: قبل التلاوة، بعد التلاوة، سجود التلاوة، الختم.', 'دعاء قبل التلاوة'],
+    ['الرد الصوتي', 'تشغيله أو إيقافه.', 'تشغيل الرد الصوتي، إيقاف الرد الصوتي'],
+    ['مساعدة', 'قراءة أهم الأوامر.', 'مساعدة'],
     ['سورة …، أو اسم السورة وحده', 'بداية السورة.', 'سورة البقرة، البقرة، بقرة'],
     ['سورة سابقة / سورة لاحقة', 'بداية السورة التي قبل المعروضة أو بعدها.', 'سورة لاحقة، السورة السابقة'],
     ['سورة … آية …', 'الآية من السورة.', 'سورة البقرة آية مئتين وخمسة وخمسين'],
@@ -35262,7 +36130,7 @@ function renderVoiceTab() {
     ['صفحة …', 'الصفحة. ويصح «صفحة سابقة» و«صفحة لاحقة».', 'صفحة ثلاثمئة'],
     ['بحث + كلمة أو عبارة', 'قائمة نتائج البحث في نص القرآن.', 'بحث الصابرين'],
     ['بحث + مسافة + كلمة', 'البحث عن الكلمة غير متصلة بما قبلها (كأنك كتبت مسافة قبلها). وقل «مسافة» بعد الكلمة لتكون غير متصلة بما بعدها.', 'بحث مسافة رب'],
-    ['إيقاف', 'إيقاف التلاوة، أو التمرير.', 'إيقاف'],
+    ['إيقاف', 'إيقاف التلاوة، أو القراءة، أو التمرير.', 'إيقاف'],
     ['دعاء', 'قائمة الأدعية.', 'دعاء'],
     ['محفوظات', 'قائمة المحفوظات.', 'محفوظات'],
     ['إغلاق', 'إغلاق التطبيق (إن سمح الهاتف بذلك).', 'إغلاق، سكّر، اقفل'],
@@ -37109,7 +37977,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت الهاتف.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
