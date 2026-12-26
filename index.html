@@ -177,6 +177,12 @@ body.search-open #freeAutoFab>#micFrame,body.search-open #autoFab>#micFrameBound
 #vrTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .voice-opt{display:flex;align-items:flex-start;gap:10px;font-family:sans-serif;font-size:16.5px;font-weight:700;line-height:1.6;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
 .voice-opt input{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#0E4433;}
+.vt-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #EDE3C6;}
+.vt-row button{font-family:sans-serif;font-size:16px;font-weight:700;padding:8px 10px;border-radius:10px;border:1.5px solid #0E4433;background:#FFFDF6;color:#0E4433;cursor:pointer;}
+.vt-row.on .vt-ok{background:#0E4433;color:#E8B84B;}
+.vt-st,.vt-info{font-family:sans-serif;font-size:14px;overflow-wrap:anywhere;}
+.vt-info{padding:6px 0;text-align:left;}
+#voiceTestBox{font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.6;padding:0 4px;}
 .voice-opt small{display:block;font-size:14.5px;}
 #voiceBubble{background:#FFFDF6;color:#0E4433;border:2px solid #0E4433;border-radius:14px;padding:7px 14px;font-family:sans-serif;font-weight:700;font-size:17px;line-height:1.5;text-align:center;max-width:88vw;box-shadow:0 3px 10px rgba(0,0,0,.25);direction:rtl;white-space:normal;}
 #voiceBubble .vb-hint{display:block;font-size:13.5px;font-weight:700;color:#7A6A3A;}
@@ -35274,35 +35280,123 @@ function voiceArVoice() {
   const ar = v.filter((x) => /^(ar|ara)([-_]|$)/i.test(x.lang || '') || /arabic|العربية/i.test(x.name || ''));
   return { any: v.length > 0, voice: ar.find((x) => x.localService) || ar[0] || null };
 }
+let voiceTtsCutAt = 0; // when something being said was last cut short
 function voiceTtsStop() {
   voiceTtsSess++;
-  if (VOICE_TTS) { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } }
+  if (!VOICE_TTS) return;
+  // cancel() only when there is something to cancel: on some phones the words
+  // sent right after a cancel() are dropped with it
+  try { if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); voiceTtsCutAt = Date.now(); } } catch (e) { /* ignore */ }
+}
+// The ways of asking the phone for Arabic, tried in turn until one is heard:
+// a listed Arabic voice, then only the language under the names phones use
+// (Google's Arabic is «ar-XA», which browsers may leave out of their list),
+// then nothing at all = the language chosen in the phone's settings.
+function voiceTtsWays() {
+  const v = voiceArVoice().voice, w = [];
+  if (v) w.push({ id: 'v', voice: v, lang: v.lang });
+  ['ar', 'ar-XA', 'ar-SA', 'ar-EG'].forEach((l) => w.push({ id: 'l:' + l, lang: l }));
+  w.push({ id: 'sys', lang: '' });
+  const own = store.get('voice-tts-way');
+  const i = w.findIndex((x) => x.id === own);
+  if (i > 0) w.unshift(w.splice(i, 1)[0]);
+  return w;
+}
+let voiceTtsDead = false; // every way failed: not tried again until switched on anew or tested
+function voiceTtsReady() { // the list of voices often arrives a little late
+  return new Promise((res) => {
+    let n = 0;
+    try { n = speechSynthesis.getVoices().length; } catch (e) { /* ignore */ }
+    if (n) { res(); return; }
+    let done = false;
+    const go = () => { if (!done) { done = true; res(); } };
+    try { speechSynthesis.addEventListener('voiceschanged', go, { once: true }); } catch (e) { /* ignore */ }
+    setTimeout(go, 1500);
+  });
+}
+// says the text one way; cb({ ok, ms, err })
+function voiceTtsTry(way, text, rate, wait, cb) {
+  const u = new SpeechSynthesisUtterance(text);
+  voiceTtsUtter = u; // kept: some browsers drop the events of a forgotten one
+  if (way.voice) u.voice = way.voice;
+  if (way.lang) u.lang = way.lang;
+  u.rate = rate || 1;
+  let over = false, t0 = 0;
+  const end = (ok, err) => { if (over) return; over = true; clearTimeout(t1); clearTimeout(t2); cb({ ok, err: err || '', ms: t0 ? Date.now() - t0 : 0 }); };
+  const t1 = setTimeout(() => { if (!t0) end(false, 'no-start'); }, wait);
+  const t2 = setTimeout(() => end(!!t0, 'no-end'), wait + 4000 + text.length * 220 / (rate || 1));
+  u.onstart = () => { t0 = Date.now(); };
+  // an end far too quick for the words: nothing was heard
+  u.onend = () => { const ms = t0 ? Date.now() - t0 : 0; end(!!t0 && (text.length < 4 || ms > Math.min(700, text.length * 18)), 'too-quick'); };
+  u.onerror = (e) => end(false, (e && e.error) || 'error');
+  try { speechSynthesis.speak(u); } catch (e) { end(false, 'throw'); }
 }
 // one short piece; done(true) when it was heard, done(false) if it couldn't be
 function voiceUtter(text, rate, done) {
   const sess = voiceTtsSess;
-  const pick = VOICE_TTS ? voiceArVoice() : { any: false, voice: null };
-  if (!VOICE_TTS) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
-  const u = new SpeechSynthesisUtterance(text);
-  voiceTtsUtter = u; // kept: some browsers drop the events of a forgotten one
-  if (pick.voice) u.voice = pick.voice;
-  u.lang = pick.voice && /^ar[-_]/i.test(pick.voice.lang) ? pick.voice.lang.replace('_', '-') : 'ar-SA';
-  u.rate = rate || 1;
-  let over = false, started = false, t0 = 0;
-  const end = (ok) => { if (over) return; over = true; clearTimeout(t1); clearTimeout(t2); if (sess === voiceTtsSess) done(ok); };
-  const t1 = setTimeout(() => { if (!started) end(false); }, 7000);
-  const t2 = setTimeout(() => { end(started); }, 8000 + text.length * 220 / (rate || 1));
-  u.onstart = () => { started = true; t0 = Date.now(); };
-  // no Arabic voice is listed, but the phone may still have one: it is tried,
-  // and an end far too quick for the words means nothing was heard
-  u.onend = () => end(!!pick.voice || !pick.any || (started && Date.now() - t0 > Math.min(1500, text.length * 25)));
-  u.onerror = () => end(false);
-  try { speechSynthesis.speak(u); } catch (e) { end(false); }
+  if (!VOICE_TTS || voiceTtsDead) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
+  const gap = Math.max(0, 250 - (Date.now() - voiceTtsCutAt));
+  setTimeout(() => voiceTtsReady().then(() => {
+    if (sess !== voiceTtsSess) return;
+    const ways = voiceTtsWays();
+    const own = store.get('voice-tts-way');
+    const go = (i) => {
+      if (i >= ways.length) { voiceTtsDead = true; done(false); return; }
+      voiceTtsTry(ways[i], text, rate, i === 0 ? 6000 : 3000, (r) => {
+        if (sess !== voiceTtsSess) return;
+        if (r.ok) { if (own !== ways[i].id) store.set('voice-tts-way', ways[i].id); done(true); return; }
+        if (r.err === 'no-start') { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } }
+        setTimeout(() => { if (sess === voiceTtsSess) go(i + 1); }, 250);
+      });
+    };
+    go(0);
+  }), gap);
+}
+// ---- «اختبار الصوت»: each way by hand, with what the phone answered ----
+function voiceTtsTest(host) {
+  voiceTtsStop(); voiceReadEnd();
+  voiceTtsDead = false;
+  host.innerHTML = '<div>جارٍ الفحص…</div>';
+  voiceTtsReady().then(() => {
+    if (!VOICE_TTS) { host.innerHTML = '<div>متصفح هذا الهاتف لا يدعم النطق.</div>'; return; }
+    const all = speechSynthesis.getVoices() || [];
+    const ar = all.filter((x) => /^(ar|ara)([-_]|$)/i.test(x.lang || ''));
+    const ver = (navigator.userAgent.match(/(SamsungBrowser|EdgA|OPR|Firefox|Chrome)\/[\d]+/g) || ['?']).join(' ');
+    host.innerHTML = '<div>انقر الطرق واحدة بعد أخرى، ثم انقر «سمعته» عند التي تسمع منها العربية:</div>';
+    voiceTtsWays().sort((x, y) => (x.id < y.id ? -1 : 1)).forEach((w, i) => {
+      const row = document.createElement('div');
+      row.className = 'vt-row';
+      row.innerHTML = '<button type="button" class="vt-play">▶ الطريقة ' + toArabicDigits(i + 1) + '</button><button type="button" class="vt-ok">سمعته</button><span class="vt-st" dir="ltr"></span>';
+      const st = row.querySelector('.vt-st');
+      if (store.get('voice-tts-way') === w.id) row.classList.add('on');
+      row.querySelector('.vt-play').addEventListener('click', () => {
+        voiceTtsStop();
+        const sess = voiceTtsSess;
+        st.textContent = w.id + ' …';
+        setTimeout(() => {
+          if (sess !== voiceTtsSess) return;
+          voiceTtsTry(w, 'السلام عليكم ورحمة الله، هذا اختبار الصوت', 1, 7000, (r) => { st.textContent = w.id + ' ' + (r.ok ? 'ok' : r.err) + ' ' + (r.ms / 1000).toFixed(1) + 's'; });
+        }, 300);
+      });
+      row.querySelector('.vt-ok').addEventListener('click', () => {
+        store.set('voice-tts-way', w.id); voiceTtsDead = false; voiceTtsWarned = false;
+        host.querySelectorAll('.vt-row').forEach((x) => x.classList.toggle('on', x === row));
+        setVoiceReply(true);
+        const c = document.getElementById('voiceReplyChk'); if (c) c.checked = true;
+        toast('✓ اعتُمدت هذه الطريقة للرد الصوتي');
+      });
+      host.appendChild(row);
+    });
+    const info = document.createElement('div');
+    info.dir = 'ltr'; info.className = 'vt-info';
+    info.textContent = ver + ' | voices: ' + all.length + ' | ar: ' + (ar.length ? ar.slice(0, 4).map((x) => x.lang + (x.localService ? '' : '*')).join(', ') : '0') + ' | ' + all.slice(0, 3).map((x) => x.lang).join(', ');
+    host.appendChild(info);
+  });
 }
 function voiceNoTts() {
   if (voiceTtsWarned) return;
   voiceTtsWarned = true;
-  voiceShow('لا يوجد في الهاتف صوت عربي للقراءة', { err: true, hint: 'طريقة تثبيته مكتوبة تحت «الرد الصوتي» في عنوان «أوامر صوتية»' });
+  voiceShow('تعذّر على الهاتف نطق الرد بالعربية', { err: true, hint: 'انقر «اختبار الصوت» تحت «الرد الصوتي» في عنوان «أوامر صوتية»' });
   voiceHide(7000);
   const h = document.getElementById('voiceTtsHelp');
   if (h) h.style.display = 'block';
@@ -36028,7 +36122,7 @@ function voiceParseMore(raw, toks0, curS) {
   return null;
 }
 function setVoiceReply(on) {
-  voiceReplyOn = !!on; voiceTtsWarned = false;
+  voiceReplyOn = !!on; voiceTtsWarned = false; voiceTtsDead = false;
   store.set('voice-reply', on ? 'on' : 'off');
 }
 
@@ -36050,11 +36144,13 @@ function renderVoiceTab() {
   const optBox = document.createElement('div');
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
-    '<div id="voiceTtsHelp" style="display:none;font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.8;padding:8px 10px;margin:8px 0;border:1.5px solid #9B2C2C;border-radius:12px;">لا يوجد في الهاتف صوت عربي. لتثبيته: افتح إعدادات الهاتف وابحث فيها عن «تحويل النص إلى كلام»، واجعل المحرك المفضّل «خدمات الكلام من Google»، ثم من علامة الإعدادات بجانبه: «تثبيت البيانات الصوتية» ← العربية. ثم اختر العربية في «اللغة»، وأغلق التطبيق كلياً وافتحه.</div>' +
+    '<div id="voiceTtsHelp" style="display:none;font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.8;padding:8px 10px;margin:8px 0;border:1.5px solid #9B2C2C;border-radius:12px;">إن لم تسمع الرد فجرّب «اختبار الصوت». وإن لم تعمل أي طريقة فقد يكون الهاتف بلا صوت عربي، ولتثبيته: افتح إعدادات الهاتف وابحث فيها عن «تحويل النص إلى كلام»، واجعل المحرك المفضّل «خدمات الكلام من Google»، ثم من علامة الإعدادات بجانبه: «تثبيت البيانات الصوتية» ← العربية. ثم اختر العربية في «اللغة»، وأغلق التطبيق كلياً وافتحه.</div>' +
+    '<button type="button" id="voiceTestBtn" class="voice-start-btn" style="margin:8px 0;font-size:16px;padding:8px;">اختبار الصوت</button><div id="voiceTestBox"></div>' +
     '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الصفحة تفتحان الميكروفون<small>نقرتان متتاليتان في أي موضع من النص، دون البحث عن زر الميكروفون.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
   optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
-  if (voiceReplyOn && VOICE_TTS) { const av = voiceArVoice(); if (av.any && !av.voice) optBox.querySelector('#voiceTtsHelp').style.display = 'block'; }
+  if (voiceReplyOn && voiceTtsDead) optBox.querySelector('#voiceTtsHelp').style.display = 'block';
+  optBox.querySelector('#voiceTestBtn').addEventListener('click', () => voiceTtsTest(optBox.querySelector('#voiceTestBox')));
   sidebarBody.appendChild(optBox);
 
   // the preset surah for «استماع» (the reciter is the one chosen in «استماع»)
