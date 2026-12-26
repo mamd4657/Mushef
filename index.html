@@ -177,8 +177,6 @@ body.search-open #freeAutoFab>#micFrame,body.search-open #autoFab>#micFrameBound
 #vrTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .voice-opt{display:flex;align-items:flex-start;gap:10px;font-family:sans-serif;font-size:16.5px;font-weight:700;line-height:1.6;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
 .voice-opt input{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#0E4433;}
-body.voice-hold,body.voice-hold *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
-body.voice-hold input,body.voice-hold textarea,body.voice-hold .share-link code{-webkit-user-select:text;user-select:text;}
 #vkBox{font-family:sans-serif;font-size:16px;font-weight:700;line-height:1.7;padding:8px 4px 10px;border-bottom:1px solid #EDE3C6;}
 #vkBox select,#vkBox button{font-family:sans-serif;font-size:16px;font-weight:700;padding:7px 10px;margin:4px 0;border:1.5px solid #0E4433;border-radius:10px;background:#FFFDF6;color:#0E4433;}
 #vkSt{font-size:14.5px;overflow-wrap:anywhere;}
@@ -807,16 +805,18 @@ body.wbw-on #floatingFrameBar .fbCircleSlot{background:#2F7FD0;border-color:#2F7
 .divine-name{color:#CC0000;}
 body.dark-mode .divine-name{color:#FF5252;}
 .gharib{color:#3200FF;-webkit-text-stroke-color:#2600C0;}
-body.dark-mode .gharib{color:#9C8CFF;}
+/* its outline too: the day's dark blue one hid the words on the black */
+body.dark-mode .gharib{color:#6CC4FF;-webkit-text-stroke-color:#6CC4FF;}
 .gharib.gh-active{background:rgba(50,0,255,.12);border-radius:4px;}
-body.dark-mode .gharib.gh-active{background:rgba(156,140,255,.18);}
+body.dark-mode .gharib.gh-active{background:rgba(108,196,255,.2);}
 body.gharib-off .gharib{color:inherit;background:none;}
 /* «الله» / «الرحمن» inside a green phrase that has a meaning: a colour
    between the red of the divine names and the blue of the meanings */
 .gharib .divine-name{color:#A0008C;}
-body.dark-mode .gharib .divine-name{color:#E07AD0;}
+body.dark-mode .gharib .divine-name{color:#FF8FE3;-webkit-text-stroke-color:#FF8FE3;}
 body.gharib-off .gharib .divine-name{color:#CC0000;}
-body.dark-mode.gharib-off .gharib .divine-name{color:#FF5252;}
+body.dark-mode.gharib-off .gharib{color:inherit;-webkit-text-stroke-color:currentColor;}
+body.dark-mode.gharib-off .gharib .divine-name{color:#FF5252;-webkit-text-stroke-color:currentColor;}
 #gharibPop{position:fixed;z-index:60;display:none;box-sizing:border-box;width:max-content;padding:6px 14px 8px;background:#FFFDF6;border:2.5px solid #00602F;border-radius:11px;box-shadow:0 4px 14px rgba(0,0,0,.28);color:#00602F;-webkit-text-stroke:0.3px currentColor;font-family:'Amiri',serif;font-weight:700;font-size:21px;line-height:1.7;direction:rtl;text-align:right;white-space:normal;user-select:none;-webkit-user-select:none;}
 body.dark-mode #gharibPop{background:#18211A;border-color:#4CD98A;color:#4CD98A;box-shadow:0 4px 14px rgba(0,0,0,.6);}
 /* The floating bar's own font sizes (juz/hizb/rub/surah-name/from-to/page
@@ -30608,7 +30608,26 @@ function closeTextPopups() {
   if (getTapSelectedAyah() || ayahPopupEl.style.display !== 'none') { clearAyahTapSelection(); hideAyahPopup(); }
 }
 function handleTextTap(target) {
-  if (voiceHoldDown || Date.now() - voiceHoldAt < 400) return; // the finger was held to open the microphone: not a tap
+  if (!voiceDblOn) { handleTextTapNow(target); return; }
+  // two taps open the microphone: the first one waits a moment, so that it
+  // opens nothing if a second follows it
+  if (Date.now() - voiceDblAt < 400) return; // this is that second one
+  const pt = wbwTapPt, moving = scrollEnabled() && scrollMoving();
+  if (moving) scrollPause(); // a moving page stops at once
+  voiceTapWait(() => {
+    if (moving) {
+      const w = target && target.closest ? target.closest('.gharib') : null;
+      if (w && gharibOn && !wbwOn && !w.closest('#swipeOverlay')) showGharib(w);
+      else if (wbwOn && target && target.closest) { const was = wbwTapPt; wbwTapPt = pt; if (tapOnWord(target)) wbwHandleTap(target); wbwTapPt = was; }
+      return;
+    }
+    const was = wbwTapPt;
+    wbwTapPt = pt;
+    handleTextTapNow(target);
+    wbwTapPt = was;
+  });
+}
+function handleTextTapNow(target) {
   if (window.TajweedLive && TajweedLive.isOn() && TajweedLive.onTextTap(target)) return;
   const w = target && target.closest ? target.closest('.gharib') : null;
   const green = !!w && gharibOn && !w.closest('#swipeOverlay');
@@ -34186,8 +34205,7 @@ function setSegStop(on, quiet) {
 ['segStopBtn', 'segStopBtnBound'].forEach((id) => document.getElementById(id).addEventListener('click', () => toast('اضغط مطوّلاً لتفعيل التوقف أو إلغائه', true)));
 
 // ---------------- أوامر صوتية (voice commands) ----------------
-// A long press on the middle button of the bottom bar (التوقف in the free
-// layout, the auto-scroll arrow in the page layout) - or the button in the
+// The microphone button of the bottom bar - or the button in the
 // «أوامر صوتية» tab - listens for one short spoken command and carries it
 // out: استماع [سورة] [قارئ] / سورة … [آية …] / جزء … / صفحة … / بحث … /
 // إيقاف / دعاء / محفوظات. The phone's own speech service (Chrome's Web
@@ -35241,7 +35259,7 @@ function startVoiceCommand() {
   voiceShow('تكلّم الآن…', { listening: true, hint: 'مثل: سورة الملك، جزء عشرة، استماع سورة يس' });
   try { rec.start(); } catch (e) { voiceRec = null; voiceShow('تعذّر بدء الاستماع', { err: true }); voiceHide(3000); voiceReleaseSound(); }
 }
-// A long press (no click after it) runs fn - by default a voice command;
+// A long press (no click after it) runs fn;
 // a normal tap keeps doing what the button's own click does.
 function attachVoiceLongPress(el, fn) {
   if (!el) return;
@@ -35249,7 +35267,7 @@ function attachVoiceLongPress(el, fn) {
   const clear = () => { if (t) { clearTimeout(t); t = null; } };
   el.addEventListener('pointerdown', (e) => {
     el._voiceFired = false; sx = e.clientX; sy = e.clientY; clear();
-    t = setTimeout(() => { t = null; el._voiceFired = true; (fn || startVoiceCommand)(); }, 550);
+    t = setTimeout(() => { t = null; el._voiceFired = true; fn(); }, 550);
   });
   el.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 12) clear(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => el.addEventListener(n, clear));
@@ -35263,7 +35281,6 @@ function attachVoiceLongPress(el, fn) {
   try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) { /* ignore */ }
   setSegStop(!segStopOn);
 }));
-attachVoiceLongPress(document.querySelector('#autoFab .fab-arrow-col'));
 
 // ---------------- الأوامر الصوتية: وظائف إضافية ----------------
 // Spoken replies, reading aloud (tafsir, meanings, duas, lists), finer
@@ -35271,7 +35288,7 @@ attachVoiceLongPress(document.querySelector('#autoFab .fab-arrow-col'));
 // An ayah is heard from a reciter, not from the phone's own voice (which only
 // says the words quoted inside a tafsir or explained in the meanings).
 let voiceReplyOn = store.get('voice-reply') === 'on';     // every reply is spoken too
-let voiceHoldOn = (store.get('voice-hold') || store.get('voice-dbltap')) === 'on'; // holding a finger anywhere opens the microphone (it was two taps at first)
+let voiceDblOn = store.get('voice-dbltap') === 'on';      // two taps on the page open the microphone
 let voiceReadRate = parseFloat(store.get('voice-read-rate') || '1') || 1;
 let voiceSearch = null;   // { q, list, i }: the last search, for «النتيجة اللاحقة»
 let voiceCtx = 'ayah';    // what a bare «اللاحقة» / «السابقة» moves in: ayah | search | book
@@ -35674,36 +35691,51 @@ async function voiceUncover() {
   }
 }
 
-// ---- a finger held anywhere on the screen = the microphone ----
-let voiceHoldAt = 0;       // when such a finger was lifted (no tap or click comes of it)
-let voiceHoldDown = false; // it is still down
-document.body.classList.toggle('voice-hold', voiceHoldOn);
+// ---- two taps anywhere on a page or a list = the microphone ----
+let voiceDblAt = 0; // when the last double tap was taken (its own second tap then does nothing else)
+const VOICE_DBL_WAIT = 350, voiceTapTimers = new Set();
+// what a first tap does is held back for as long as a second may follow it
+function voiceTapWait(fn) {
+  const o = { t: setTimeout(() => { voiceTapTimers.delete(o); fn(); }, VOICE_DBL_WAIT), at: Date.now() };
+  voiceTapTimers.add(o);
+}
 (() => {
-  // what has a long press of its own, or needs it for writing, keeps it
-  const OWN = 'input:not([type="checkbox"]):not([type="radio"]), textarea, select, .share-link, .fbBookmarkSlot, .recite-name, #segStopBtn, #segStopBtnBound, #autoFab .fab-arrow-col, #voiceOverlay, #voiceReadBar';
-  let t = null, x = 0, y = 0, id = null;
-  const off = () => { if (t) { clearTimeout(t); t = null; } };
-  const lift = () => { off(); if (voiceHoldDown) { voiceHoldDown = false; voiceHoldAt = Date.now(); } };
-  window.addEventListener('pointerdown', (e) => {
-    off();
-    voiceHoldDown = false;
-    if (!voiceHoldOn || !e.isPrimary || (e.pointerType === 'mouse' && e.button) || (e.target.closest && e.target.closest(OWN))) return;
-    x = e.clientX; y = e.clientY; id = e.pointerId;
-    t = setTimeout(() => {
-      t = null;
-      voiceHoldDown = true;
-      closeTextPopups();
-      if (scrollMoving()) scrollPause();
-      if (!voiceRec) startVoiceCommand();
-    }, 600);
+  let dn = null, last = null;
+  // rows that open something: their first tap waits as well
+  const ROWS = '.surah-row, .search-result, .dua-row, .tab';
+  const CTRL = 'button, input, select, textarea, a, label, [role="button"], #autoFab, #freeAutoFab, #reciteModeBar, #floatingFrameBar, #voiceOverlay, #voiceReadBar, header';
+  const okAt = (el) => { if (!el || !el.closest) return false; const row = el.closest(ROWS), c = el.closest(CTRL); return !c || (!!row && (c === row || c.contains(row))); };
+  window.addEventListener('pointerdown', (e) => { dn = e.isPrimary ? { x: e.clientX, y: e.clientY, t: Date.now(), ok: okAt(e.target) } : null; }, true);
+  window.addEventListener('pointercancel', () => { dn = null; last = null; }, true);
+  window.addEventListener('pointerup', (e) => {
+    const d = dn; dn = null;
+    if (!voiceDblOn || !d || !d.ok || Date.now() - d.t > 350 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) { last = null; return; }
+    const now = Date.now();
+    // while words are read by tapping them, two quick taps on two words are
+    // two words: there both taps have to be on one spot
+    if (last && now - last.t < 450 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < (wbwOn ? 24 : 90)) {
+      const t0 = last.t;
+      last = null;
+      voiceDblAt = now;
+      voiceTapTimers.forEach((o) => { if (o.at >= t0 - 60) { clearTimeout(o.t); voiceTapTimers.delete(o); } });
+      setTimeout(() => {
+        closeTextPopups();
+        try { getSelection().removeAllRanges(); } catch (err) { /* ignore */ }
+        if (scrollMoving()) scrollPause();
+        if (!voiceRec) startVoiceCommand();
+      }, 30);
+      return;
+    }
+    last = { x: e.clientX, y: e.clientY, t: now };
   }, true);
-  window.addEventListener('pointerdown', (e) => { if (!e.isPrimary) off(); }, true); // two fingers: a zoom
-  window.addEventListener('pointermove', (e) => { if (t && e.pointerId === id && Math.hypot(e.clientX - x, e.clientY - y) > 12) off(); }, true);
-  window.addEventListener('pointerup', lift, true);
-  window.addEventListener('pointercancel', lift, true);
-  window.addEventListener('click', (e) => { if (voiceHoldDown || Date.now() - voiceHoldAt < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-  // the browser's own menu for a held finger stays out of the way
-  window.addEventListener('contextmenu', (e) => { if ((t || voiceHoldDown) && voiceHoldOn) e.preventDefault(); }, true);
+  window.addEventListener('click', (e) => {
+    if (Date.now() - voiceDblAt < 400) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    // the finger's own tap on a row (not the one given back below)
+    if (!voiceDblOn || !e.isTrusted || !e.detail || !okAt(e.target) || !e.target.closest(ROWS)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    const el = e.target;
+    voiceTapWait(() => { if (el.isConnected) el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY })); });
+  }, true);
 })();
 
 // ---- where the reader is ----
@@ -36407,16 +36439,16 @@ function renderVoiceTab() {
   const intro = document.createElement('div');
   intro.className = 'strong-note';
   intro.style.cssText = 'font-family:sans-serif;font-size:16.5px;font-weight:700;padding:2px 4px 10px;line-height:1.7;';
-  intro.textContent = 'انقر على زر الميكروفون في وسط الشريط السفلي (أو اضغط مطوّلاً على سهم التمرير في الوضع القياسي)، فيظهر الميكروفون فوق الشريط. قل الأمر، ثم اسكت قليلاً، فيُنفَّذ. ويطلب الهاتف إذن الميكروفون أول مرة.';
+  intro.textContent = 'انقر على زر الميكروفون في الشريط السفلي، فيظهر الميكروفون فوق الشريط. قل الأمر، ثم اسكت قليلاً، فيُنفَّذ. ويطلب الهاتف إذن الميكروفون أول مرة.';
   sidebarBody.appendChild(intro);
 
   const optBox = document.createElement('div');
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
     '<div id="vkBox"><div>صوت القراءة: <select id="vkSel"><option value="kareem">كريم (داخل التطبيق)</option><option value="phone">صوت الهاتف</option></select> <button type="button" id="vkTry">▶ تجربة</button></div><div id="vkSt"></div></div>' +
-    '<label class="voice-opt"><input type="checkbox" id="voiceHoldChk"' + (voiceHoldOn ? ' checked' : '') + '><span>الضغط المطوّل على الشاشة يفتح الميكروفون<small>ضع إصبعك على أي موضع وأبقه حتى يهتز الهاتف: صفحات المصحف، والقائمة الجانبية، والبحث، والتفسير، وغيرها.</small></span></label>';
+    '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الشاشة تفتحان الميكروفون<small>نقرتان متتاليتان سريعتان على صفحة المصحف، أو القائمة الجانبية، أو نتائج البحث، أو التفسير. أما الأزرار فتبقى لوظائفها.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
-  optBox.querySelector('#voiceHoldChk').addEventListener('change', (e) => { voiceHoldOn = e.target.checked; store.set('voice-hold', voiceHoldOn ? 'on' : 'off'); document.body.classList.toggle('voice-hold', voiceHoldOn); });
+  optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
   const vkSel = optBox.querySelector('#vkSel'), vkSt = optBox.querySelector('#vkSt');
   vkSel.value = vkChosen() ? 'kareem' : 'phone';
   window.vkPaintUi = () => {
@@ -38348,7 +38380,7 @@ function renderGuideTab() {
       { i: ['fab_stop', 'fab_stop_off'], t: '<b>التوقف عند آخر السورة والجزء</b>: <b>الضغط المطوّل</b> عليه يفعّله (ذهبي) أو يلغيه (باهت). والنقرة العادية تذكّر بذلك فقط.' },
       { i: ['fab_size'], t: '<b>حجم الخط</b>: (A) الكبيرة تكبّر الخط، و(A) الصغيرة تصغّره، والرقم بينهما حجمه الحالي (من ١٤ إلى ٦٠).' },
       { i: ['fab_back'], t: '<b>الرجوع</b>: يعمل عمل إيماءة الرجوع خطوة خطوة: يغلق النافذة أو القائمة المفتوحة، ويوقف التلاوة، ويعيد من الأفقي إلى العمودي، وآخر خطوة تعيد إلى القائمة الجانبية.' },
-      { i: ['fab_bound'], t: 'وفي الوضع <b>القياسي</b> (خمسة عشر سطراً كالمصحف الورقي) يكون الترتيب من اليمين: تبديل الاتجاه، ثم الميكروفون، ثم التمرير التلقائي، ثم التوقف، ثم الرجوع، وليس فيه حجم الخط لأن الصفحة بحجم ثابت. والضغط المطوّل على سهم التمرير فيه يبدأ أمراً صوتياً أيضاً.' },
+      { i: ['fab_bound'], t: 'وفي الوضع <b>القياسي</b> (خمسة عشر سطراً كالمصحف الورقي) يكون الترتيب من اليمين: تبديل الاتجاه، ثم الميكروفون، ثم التمرير التلقائي، ثم التوقف، ثم الرجوع، وليس فيه حجم الخط لأن الصفحة بحجم ثابت.' },
     ]},
     { title: '٦. القائمة الجانبية (بالتفصيل)', items: [
       { i: ['sb_header'], t: 'في أعلاها، من اليمين: كلمة «القائمة الجانبية» فوق عمود العناوين، ثم زرا الصفحتين:' },
@@ -38362,7 +38394,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>الضغط المطوّل على الشاشة يفتح الميكروفون</b> من أي موضع في التطبيق. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الشاشة تفتحان الميكروفون</b> من صفحة المصحف والقائمة الجانبية والبحث والتفسير. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
