@@ -35693,10 +35693,12 @@ async function voiceUncover() {
 
 // ---- two taps anywhere on a page or a list = the microphone ----
 let voiceDblAt = 0; // when the last double tap was taken (its own second tap then does nothing else)
-const VOICE_DBL_WAIT = 350, voiceTapTimers = new Set();
+// (short on the text, where a slower second tap just closes what the first
+// opened; longer on the rows, which lead somewhere else)
+const VOICE_DBL_WAIT = 220, VOICE_DBL_WAIT_ROW = 350, voiceTapTimers = new Set();
 // what a first tap does is held back for as long as a second may follow it
-function voiceTapWait(fn) {
-  const o = { t: setTimeout(() => { voiceTapTimers.delete(o); fn(); }, VOICE_DBL_WAIT), at: Date.now() };
+function voiceTapWait(fn, ms) {
+  const o = { t: setTimeout(() => { voiceTapTimers.delete(o); fn(); }, ms || VOICE_DBL_WAIT), at: Date.now() };
   voiceTapTimers.add(o);
 }
 (() => {
@@ -35734,7 +35736,7 @@ function voiceTapWait(fn) {
     if (!voiceDblOn || !e.isTrusted || !e.detail || !okAt(e.target) || !e.target.closest(ROWS)) return;
     e.stopImmediatePropagation(); e.preventDefault();
     const el = e.target;
-    voiceTapWait(() => { if (el.isConnected) el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY })); });
+    voiceTapWait(() => { if (el.isConnected) el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY })); }, VOICE_DBL_WAIT_ROW);
   }, true);
 })();
 
