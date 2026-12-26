@@ -1,0 +1,45 @@
+name: Prepare the Arabic reading voice
+
+# Downloads the Kareem voice (Piper ar_JO-kareem-medium as exported by Nutuq)
+# and its diacritizer from Hugging Face, halves the weights, checks them, and
+# commits them with onnxruntime-web to tts/. Runs by hand, or on the
+# voice-kareem branch when the scripts change.
+on:
+  workflow_dispatch:
+  push:
+    branches: [voice-kareem]
+    paths:
+      - 'tools/kareem_*'
+      - '.github/workflows/kareem-voice.yml'
+permissions:
+  contents: write
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build
+        run: |
+          set -e
+          pip install -q onnx==1.16.2 onnxruntime==1.20.1 numpy
+          B=https://huggingface.co/nutuq-tts/piper-ar_JO-kareem-medium-ONNX/resolve/main/onnx
+          mkdir -p tts/tashkeel /tmp/k
+          curl -fsSL -o /tmp/k/kareem.onnx $B/kareem.onnx
+          curl -fsSL -o tts/kareem_config.json $B/kareem_config.json
+          for f in model.onnx input_id_map.json target_id_map.json hint_id_map.json; do curl -fsSL -o tts/tashkeel/$f $B/tashkeel/$f; done
+          python tools/kareem_w16.py /tmp/k/kareem.onnx tts/kareem-w16.onnx
+          python tools/kareem_check.py /tmp/k/kareem.onnx tts/kareem-w16.onnx tts/kareem_config.json
+          mkdir -p /tmp/o && (cd /tmp/o && npm init -y >/dev/null && npm install -s onnxruntime-web@1.20.1)
+          for f in ort.wasm.min.mjs ort-wasm-simd-threaded.mjs ort-wasm-simd-threaded.wasm; do cp /tmp/o/node_modules/onnxruntime-web/dist/$f tts/; done
+          ls -lR tts
+      - name: Commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tts
+          if git diff --cached --quiet; then echo 'no change'; exit 0; fi
+          git commit -m 'Arabic reading voice: model files'
+          git push

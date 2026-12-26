@@ -1,0 +1,15 @@
+صوت القراءة العربي (Kareem) - المصادر والرخص
+Arabic reading voice used by the voice replies. All of it runs on the user's device.
+
+- kareem-w16.onnx, kareem_config.json: Piper voice ar_JO-kareem-medium (rhasspy/piper-voices, MIT; the licence of
+  its training recordings is not stated), as exported for browsers by Nutuq
+  (https://huggingface.co/nutuq-tts/piper-ar_JO-kareem-medium-ONNX). Changed here: weights stored as float16
+  (tools/kareem_w16.py).
+- tashkeel/: libtashkeel diacritizer (https://github.com/mush42/libtashkeel), MIT.
+- kareem-g2p.js: from Nutuq (https://github.com/KhaledElAnsari/nutuq, commit 2e8896b), a port of piper-tts;
+  GPL-3.0-or-later (GPL-3.0.txt).
+- espeak-ng.mjs, espeak-ng.wasm: espeak-ng (https://github.com/espeak-ng/espeak-ng), GPL-3.0-or-later. Built by
+  Nutuq; source commit, build script and glue code: voices/kareem/ in the Nutuq repository.
+- voice-worker.js: written for this app; uses parts of Nutuq's kareem-engine.js (Apache-2.0, Apache-2.0.txt).
+  It loads the GPL parts above, so it is offered under GPL-3.0-or-later too.
+- ort.wasm.min.mjs, ort-wasm-simd-threaded.mjs, .wasm: onnxruntime-web (Microsoft), MIT.
