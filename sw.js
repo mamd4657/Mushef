@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mushaf-cache-v228';
+const CACHE_NAME = 'mushaf-cache-v229';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
@@ -13,6 +13,8 @@ const AUDIO_HOSTS = ['everyayah.com', 'mp3quran.net', 'cdn.islamic.network', 'qu
 // مصحّح التلاوة: its listening model (model/*.onnx on this site) and the onnxruntime-web
 // files (jsDelivr) are kept in their own cache once fetched, so the trainer
 // works offline afterwards and an app update doesn't download them again.
+// صوت كريم (tts/): the Arabic reading voice, filled by the page when asked for
+const VOICE_CACHE_NAME = 'mushaf-voice-v1';
 const TAJWEED_CACHE_NAME = 'mushaf-tajweed-v4';
 const TAJWEED_HOSTS = ['huggingface.co', 'cdn.jsdelivr.net', 'unpkg.com'];
 // The saved copy of a file: from this version's own copy first; only if it
@@ -45,7 +47,7 @@ self.addEventListener('activate', (event) => {
   // visit manages to save the new one.
   event.waitUntil(caches.open(CACHE_NAME).then((c) => c.match('./index.html')).then((have) => {
     if (!have) return;
-    return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== AUDIO_CACHE_NAME && k !== BOOKS_CACHE_NAME && k !== TAJWEED_CACHE_NAME).map((k) => caches.delete(k))));
+    return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== AUDIO_CACHE_NAME && k !== BOOKS_CACHE_NAME && k !== TAJWEED_CACHE_NAME && k !== VOICE_CACHE_NAME).map((k) => caches.delete(k))));
   }));
   self.clients.claim();
 });
@@ -64,6 +66,11 @@ self.addEventListener('fetch', (event) => {
         }))
       )
     );
+    return;
+  }
+  if (/\/tts\/[^?]+$/.test(new URL(event.request.url).pathname)) {
+    // only served from here; the page itself fills it (with its progress shown)
+    event.respondWith(caches.open(VOICE_CACHE_NAME).then((cache) => cache.match(event.request.url)).then((hit) => hit || fetch(event.request)));
     return;
   }
   if (isAudio) {

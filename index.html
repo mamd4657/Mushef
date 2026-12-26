@@ -177,12 +177,9 @@ body.search-open #freeAutoFab>#micFrame,body.search-open #autoFab>#micFrameBound
 #vrTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .voice-opt{display:flex;align-items:flex-start;gap:10px;font-family:sans-serif;font-size:16.5px;font-weight:700;line-height:1.6;padding:9px 4px;border-bottom:1px solid #EDE3C6;}
 .voice-opt input{flex:0 0 auto;width:24px;height:24px;margin-top:2px;accent-color:#0E4433;}
-.vt-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #EDE3C6;}
-.vt-row button{font-family:sans-serif;font-size:16px;font-weight:700;padding:8px 10px;border-radius:10px;border:1.5px solid #0E4433;background:#FFFDF6;color:#0E4433;cursor:pointer;}
-.vt-row.on .vt-ok{background:#0E4433;color:#E8B84B;}
-.vt-st,.vt-info{font-family:sans-serif;font-size:14px;overflow-wrap:anywhere;}
-.vt-info{padding:6px 0;text-align:left;}
-#voiceTestBox{font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.6;padding:0 4px;}
+#vkBox{font-family:sans-serif;font-size:16px;font-weight:700;line-height:1.7;padding:8px 4px 10px;border-bottom:1px solid #EDE3C6;}
+#vkBox select,#vkBox button{font-family:sans-serif;font-size:16px;font-weight:700;padding:7px 10px;margin:4px 0;border:1.5px solid #0E4433;border-radius:10px;background:#FFFDF6;color:#0E4433;}
+#vkSt{font-size:14.5px;overflow-wrap:anywhere;}
 .voice-opt small{display:block;font-size:14.5px;}
 #voiceBubble{background:#FFFDF6;color:#0E4433;border:2px solid #0E4433;border-radius:14px;padding:7px 14px;font-family:sans-serif;font-weight:700;font-size:17px;line-height:1.5;text-align:center;max-width:88vw;box-shadow:0 3px 10px rgba(0,0,0,.25);direction:rtl;white-space:normal;}
 #voiceBubble .vb-hint{display:block;font-size:13.5px;font-weight:700;color:#7A6A3A;}
@@ -35269,6 +35266,129 @@ let voiceSearch = null;   // { q, list, i }: the last search, for «النتيج
 let voiceCtx = 'ayah';    // what a bare «اللاحقة» / «السابقة» moves in: ayah | search | book
 let voiceLastAyah = null; // { s, a, p }: the ayah a command last pointed at
 
+// ---- صوت كريم: the Arabic voice inside the app (tts/, see tts/NOTICE.txt) ----
+// Many phones have an Arabic voice their browser can't reach, so the app has
+// one of its own: fetched once (into its own cache, kept through updates) for
+// whoever turns the spoken replies on, then working without the internet.
+const VK_CACHE = 'mushaf-voice-v1';
+const VK_FILES = [['kareem_config.json', 18e3], ['kareem-g2p.js', 16e3], ['voice-worker.js', 4e3], ['ort.wasm.min.mjs', 49e3], ['ort-wasm-simd-threaded.mjs', 25e3], ['espeak-ng.mjs', 62e3],
+  ['tashkeel/hint_id_map.json', 200], ['tashkeel/input_id_map.json', 700], ['tashkeel/target_id_map.json', 200],
+  ['espeak-ng.wasm', 1603018], ['tashkeel/model.onnx', 4788213], ['ort-wasm-simd-threaded.wasm', 11246032], ['kareem-w16.onnx', 31975014]];
+const vkUrl = (f) => new URL('tts/' + f, location.href.split('#')[0].split('?')[0]).href;
+let vkState = 'off';      // off | downloading | starting | ready | failed
+let vkProgress = 0, vkReady = null, vkWorker = null, vkN = 0, vkAudio = null, vkLastMs = 0;
+const vkWait = new Map(); // id -> { res, key }
+const vkMemo = new Map(); // text -> Promise of its sound, so what is said often comes at once
+// the reader's choice; until one is made: the phone's voice if the browser has an Arabic one
+let voiceEngine = store.get('voice-engine') || '';
+function vkChosen() { return voiceEngine ? voiceEngine === 'kareem' : !(VOICE_TTS && voiceArVoice().voice); }
+function vkPaint() { const f = window.vkPaintUi; if (f) f(); }
+async function vkHave() {
+  try { const c = await caches.open(VK_CACHE); for (const [f] of VK_FILES) if (!(await c.match(vkUrl(f)))) return false; return true; } catch (e) { return false; }
+}
+async function vkDownload() {
+  const c = await caches.open(VK_CACHE);
+  const total = VK_FILES.reduce((a, x) => a + x[1], 0);
+  let before = 0;
+  for (const [f, size] of VK_FILES) {
+    if (!(await c.match(vkUrl(f)))) {
+      const r = await fetch(vkUrl(f));
+      if (!r.ok) throw new Error('http ' + r.status);
+      let body;
+      if (r.body && size > 5e5) {
+        const rd = r.body.getReader(), parts = [];
+        let got = 0;
+        for (;;) { const x = await rd.read(); if (x.done) break; parts.push(x.value); got += x.value.length; vkProgress = Math.min(0.99, (before + got) / total); vkPaint(); }
+        body = new Blob(parts);
+      } else body = await r.blob();
+      const type = /\.m?js$/.test(f) ? 'text/javascript' : /\.wasm$/.test(f) ? 'application/wasm' : /\.json$/.test(f) ? 'application/json' : 'application/octet-stream';
+      await c.put(vkUrl(f), new Response(body, { headers: { 'Content-Type': type } }));
+    }
+    before += size; vkProgress = Math.min(0.99, before / total); vkPaint();
+  }
+}
+// gets it going: fetched if it isn't here yet, then started
+function vkStart() {
+  if (vkReady) return vkReady;
+  vkReady = (async () => {
+    if (!(await vkHave())) { vkState = 'downloading'; vkProgress = 0; vkPaint(); await vkDownload(); }
+    vkState = 'starting'; vkPaint();
+    vkWorker = new Worker('tts/voice-worker.js', { type: 'module' });
+    await new Promise((res, rej) => {
+      vkWorker.onerror = (e) => rej(new Error((e && e.message) || 'worker'));
+      vkWorker.onmessage = ({ data }) => {
+        if (data.ready) { res(); return; }
+        if (data.failed) { rej(new Error(data.failed)); return; }
+        const w = vkWait.get(data.id);
+        if (!w) return;
+        vkWait.delete(data.id);
+        if (data.wav) { vkLastMs = data.ms; w.res(URL.createObjectURL(new Blob([data.wav], { type: 'audio/wav' }))); } else { vkMemo.delete(w.key); w.res(null); }
+      };
+      vkWorker.postMessage({ load: true });
+    });
+    vkState = 'ready'; vkPaint();
+  })();
+  vkReady.catch((e) => { vkState = 'failed'; vkErr = String((e && e.message) || e); vkReady = null; if (vkWorker) { vkWorker.terminate(); vkWorker = null; } vkPaint(); });
+  return vkReady;
+}
+let vkErr = '';
+function vkSound(text, rate, urgent) {
+  const key = rate + '|' + text;
+  if (vkMemo.has(key)) return vkMemo.get(key);
+  const p = new Promise((res) => { const id = ++vkN; vkWait.set(id, { res, key }); vkWorker.postMessage({ id, text, speed: rate || 1, urgent: !!urgent }); });
+  vkMemo.set(key, p);
+  if (vkMemo.size > 40) { const [k, old] = vkMemo.entries().next().value; vkMemo.delete(k); old.then((u) => { if (u) setTimeout(() => URL.revokeObjectURL(u), 60000); }); }
+  return p;
+}
+// a text is made in pieces, a short one first, so it is heard at once while
+// the rest is still being made
+function vkPieces(text) {
+  const out = [];
+  let cur = '';
+  text.split(/(?<=[.؟!؛:،])\s+/).forEach((seg) => {
+    const max = out.length === 0 ? 24 : out.length === 1 ? 60 : 110;
+    if (cur && cur.length + seg.length > max) { out.push(cur); cur = ''; }
+    cur += (cur ? ' ' : '') + seg;
+  });
+  if (cur) out.push(cur);
+  // no stop in a long first piece: it is cut between two words
+  if (out[0] && out[0].length > 70) { const k = out[0].lastIndexOf(' ', 40); if (k > 15) out.splice(0, 1, out[0].slice(0, k), out[0].slice(k + 1)); }
+  return out;
+}
+function vkPrefetch(text, rate) { if (vkState === 'ready' && vkChosen() && text) vkPieces(text).forEach((t) => vkSound(t, rate, false)); }
+function vkStop() {
+  if (vkAudio) { try { vkAudio.pause(); } catch (e) { /* ignore */ } vkAudio = null; }
+  // pieces asked for and not begun aren't wanted any more
+  if (vkWorker && vkWait.size) { vkWorker.postMessage({ drop: true }); const ids = [...vkWait]; setTimeout(() => ids.forEach(([id, w]) => { if (vkWait.has(id)) { vkWait.delete(id); vkMemo.delete(w.key); w.res(null); } }), 0); }
+}
+function vkUtter(text, rate, done) {
+  const sess = voiceTtsSess;
+  const live = () => sess === voiceTtsSess;
+  const go = async () => {
+    // not here yet and nobody asked for it to be fetched: say so instead
+    if (vkState !== 'ready' && !voiceReplyOn && !(await vkHave())) { if (live()) done(false); return; }
+    try { await vkStart(); } catch (e) { if (live()) done(false); return; }
+    if (!live()) return;
+    const parts = vkPieces(text).map((t, i) => vkSound(t, rate, i === 0));
+    for (const part of parts) {
+      const url = await part;
+      if (!live()) return;
+      const ok = !!url && await new Promise((res) => {
+        const a = vkAudio = new Audio(url);
+        a.onended = () => res(true);
+        a.onerror = () => res(false);
+        a.onpause = () => { if (!live()) res(false); };
+        a.play().catch(() => res(false));
+      });
+      if (!live()) return;
+      if (!ok) { done(false); return; }
+    }
+    done(true);
+  };
+  go();
+}
+setTimeout(() => { if (voiceReplyOn && vkChosen()) vkHave().then((h) => { if (h) vkStart().catch(() => {}); }); }, 5000);
+
 // ---- the phone's voice ----
 let voiceTtsSess = 0, voiceTtsUtter = null, voiceTtsWarned = false;
 const VOICE_TTS = typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
@@ -35283,6 +35403,7 @@ function voiceArVoice() {
 let voiceTtsCutAt = 0; // when something being said was last cut short
 function voiceTtsStop() {
   voiceTtsSess++;
+  vkStop();
   if (!VOICE_TTS) return;
   // cancel() only when there is something to cancel: on some phones the words
   // sent right after a cancel() are dropped with it
@@ -35333,6 +35454,7 @@ function voiceTtsTry(way, text, rate, wait, cb) {
 }
 // one short piece; done(true) when it was heard, done(false) if it couldn't be
 function voiceUtter(text, rate, done) {
+  if (vkChosen()) { vkUtter(text, rate, done); return; }
   const sess = voiceTtsSess;
   if (!VOICE_TTS || voiceTtsDead) { setTimeout(() => { if (sess === voiceTtsSess) done(false); }, 0); return; }
   const gap = Math.max(0, 250 - (Date.now() - voiceTtsCutAt));
@@ -35352,54 +35474,12 @@ function voiceUtter(text, rate, done) {
     go(0);
   }), gap);
 }
-// ---- «اختبار الصوت»: each way by hand, with what the phone answered ----
-function voiceTtsTest(host) {
-  voiceTtsStop(); voiceReadEnd();
-  voiceTtsDead = false;
-  host.innerHTML = '<div>جارٍ الفحص…</div>';
-  voiceTtsReady().then(() => {
-    if (!VOICE_TTS) { host.innerHTML = '<div>متصفح هذا الهاتف لا يدعم النطق.</div>'; return; }
-    const all = speechSynthesis.getVoices() || [];
-    const ar = all.filter((x) => /^(ar|ara)([-_]|$)/i.test(x.lang || ''));
-    const ver = (navigator.userAgent.match(/(SamsungBrowser|EdgA|OPR|Firefox|Chrome)\/[\d]+/g) || ['?']).join(' ');
-    host.innerHTML = '<div>انقر الطرق واحدة بعد أخرى، ثم انقر «سمعته» عند التي تسمع منها العربية:</div>';
-    voiceTtsWays().sort((x, y) => (x.id < y.id ? -1 : 1)).forEach((w, i) => {
-      const row = document.createElement('div');
-      row.className = 'vt-row';
-      row.innerHTML = '<button type="button" class="vt-play">▶ الطريقة ' + toArabicDigits(i + 1) + '</button><button type="button" class="vt-ok">سمعته</button><span class="vt-st" dir="ltr"></span>';
-      const st = row.querySelector('.vt-st');
-      if (store.get('voice-tts-way') === w.id) row.classList.add('on');
-      row.querySelector('.vt-play').addEventListener('click', () => {
-        voiceTtsStop();
-        const sess = voiceTtsSess;
-        st.textContent = w.id + ' …';
-        setTimeout(() => {
-          if (sess !== voiceTtsSess) return;
-          voiceTtsTry(w, 'السلام عليكم ورحمة الله، هذا اختبار الصوت', 1, 7000, (r) => { st.textContent = w.id + ' ' + (r.ok ? 'ok' : r.err) + ' ' + (r.ms / 1000).toFixed(1) + 's'; });
-        }, 300);
-      });
-      row.querySelector('.vt-ok').addEventListener('click', () => {
-        store.set('voice-tts-way', w.id); voiceTtsDead = false; voiceTtsWarned = false;
-        host.querySelectorAll('.vt-row').forEach((x) => x.classList.toggle('on', x === row));
-        setVoiceReply(true);
-        const c = document.getElementById('voiceReplyChk'); if (c) c.checked = true;
-        toast('✓ اعتُمدت هذه الطريقة للرد الصوتي');
-      });
-      host.appendChild(row);
-    });
-    const info = document.createElement('div');
-    info.dir = 'ltr'; info.className = 'vt-info';
-    info.textContent = ver + ' | voices: ' + all.length + ' | ar: ' + (ar.length ? ar.slice(0, 4).map((x) => x.lang + (x.localService ? '' : '*')).join(', ') : '0') + ' | ' + all.slice(0, 3).map((x) => x.lang).join(', ');
-    host.appendChild(info);
-  });
-}
 function voiceNoTts() {
   if (voiceTtsWarned) return;
   voiceTtsWarned = true;
-  voiceShow('تعذّر على الهاتف نطق الرد بالعربية', { err: true, hint: 'انقر «اختبار الصوت» تحت «الرد الصوتي» في عنوان «أوامر صوتية»' });
+  const off = vkChosen() && vkState !== 'failed' && !voiceReplyOn;
+  voiceShow(off ? 'القراءة بالصوت تحتاج إلى تنزيل صوت كريم مرة واحدة' : 'تعذّر نطق الرد بالعربية', { err: true, hint: off ? 'فعّل «الرد الصوتي» في عنوان «أوامر صوتية»، فيُنزَّل (نحو ٥٠ ميغابايت)' : 'انظر «صوت القراءة» في عنوان «أوامر صوتية»' });
   voiceHide(7000);
-  const h = document.getElementById('voiceTtsHelp');
-  if (h) h.style.display = 'block';
 }
 // a reply; then() runs after it whether or not it could be heard
 function voiceSay(text, then) {
@@ -35453,6 +35533,7 @@ function voiceReadGo() {
   const step = () => {
     if (voiceRead !== r || r.paused) return;
     if (r.i >= r.chunks.length) { voiceReadEnd(); return; }
+    if (r.chunks[r.i + 1]) setTimeout(() => { if (voiceRead === r && !r.paused) vkPrefetch(r.chunks[r.i + 1], voiceReadRate); }, 50);
     voiceUtter(r.chunks[r.i], voiceReadRate, (ok) => {
       if (voiceRead !== r || r.paused) return;
       if (!ok) { voiceReadEnd(); voiceTtsWarned = false; voiceNoTts(); return; }
@@ -36144,14 +36225,29 @@ function renderVoiceTab() {
   const optBox = document.createElement('div');
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
-    '<div id="voiceTtsHelp" style="display:none;font-family:sans-serif;font-size:15.5px;font-weight:700;line-height:1.8;padding:8px 10px;margin:8px 0;border:1.5px solid #9B2C2C;border-radius:12px;">إن لم تسمع الرد فجرّب «اختبار الصوت». وإن لم تعمل أي طريقة فقد يكون الهاتف بلا صوت عربي، ولتثبيته: افتح إعدادات الهاتف وابحث فيها عن «تحويل النص إلى كلام»، واجعل المحرك المفضّل «خدمات الكلام من Google»، ثم من علامة الإعدادات بجانبه: «تثبيت البيانات الصوتية» ← العربية. ثم اختر العربية في «اللغة»، وأغلق التطبيق كلياً وافتحه.</div>' +
-    '<button type="button" id="voiceTestBtn" class="voice-start-btn" style="margin:8px 0;font-size:16px;padding:8px;">اختبار الصوت</button><div id="voiceTestBox"></div>' +
+    '<div id="vkBox"><div>صوت القراءة: <select id="vkSel"><option value="kareem">كريم (داخل التطبيق)</option><option value="phone">صوت الهاتف</option></select> <button type="button" id="vkTry">▶ تجربة</button></div><div id="vkSt"></div></div>' +
     '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الصفحة تفتحان الميكروفون<small>نقرتان متتاليتان في أي موضع من النص، دون البحث عن زر الميكروفون.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
   optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
-  if (voiceReplyOn && voiceTtsDead) optBox.querySelector('#voiceTtsHelp').style.display = 'block';
-  optBox.querySelector('#voiceTestBtn').addEventListener('click', () => voiceTtsTest(optBox.querySelector('#voiceTestBox')));
+  const vkSel = optBox.querySelector('#vkSel'), vkSt = optBox.querySelector('#vkSt');
+  vkSel.value = vkChosen() ? 'kareem' : 'phone';
+  window.vkPaintUi = () => {
+    if (!vkSt.isConnected && vkSt.dataset.on) { window.vkPaintUi = null; return; }
+    vkSt.dataset.on = 1;
+    const pc = toArabicDigits(Math.round(vkProgress * 100)) + '٪';
+    vkSt.textContent = !vkChosen() ? 'يعمل إن كان في الهاتف صوت عربي يصل إليه المتصفح.'
+      : vkState === 'downloading' ? 'جارٍ تنزيل الصوت (مرة واحدة، نحو ٥٠ ميغابايت): ' + pc
+      : vkState === 'starting' ? 'جارٍ تجهيز الصوت…'
+      : vkState === 'ready' ? '✓ الصوت جاهز، ويعمل دون إنترنت.' + (vkLastMs ? ' (زمن التجهيز: ' + toArabicDigits((vkLastMs / 1000).toFixed(1)) + ' ث)' : '')
+      : vkState === 'failed' ? 'تعذّر تجهيز الصوت. تحقق من الإنترنت ومساحة الهاتف، ثم انقر «تجربة». (' + vkErr.slice(0, 80) + ')'
+      : 'يُنزَّل مرة واحدة عند تفعيل «الرد الصوتي» (نحو ٥٠ ميغابايت)، ثم يعمل دون إنترنت.';
+  };
+  const vkTry = () => { voiceTtsWarned = false; voiceTtsDead = false; voiceSay('السلام عليكم، هذا صوت القراءة'); };
+  vkSel.addEventListener('change', () => { voiceTtsStop(); voiceEngine = vkSel.value; store.set('voice-engine', voiceEngine); vkPaint(); if (voiceReplyOn) vkTry(); });
+  optBox.querySelector('#vkTry').addEventListener('click', () => { if (!voiceReplyOn) { setVoiceReply(true); optBox.querySelector('#voiceReplyChk').checked = true; } vkTry(); });
   sidebarBody.appendChild(optBox);
+  vkPaint();
+  vkHave().then((h) => { if (h && voiceReplyOn && vkChosen() && vkState === 'off') vkStart().catch(() => {}); });
 
   // the preset surah for «استماع» (the reciter is the one chosen in «استماع»)
   const pre = document.createElement('div');
@@ -36211,7 +36307,7 @@ function renderVoiceTab() {
     ['أسرع / أبطأ', 'سرعة التلاوة، أو سرعة القراءة إن كان التطبيق يقرأ التفسير أو غيره.', 'أسرع، أبطأ، سرعة عادية'],
     ['القارئ + اسمه', 'تغيير القارئ، ولو أثناء التلاوة.', 'القارئ الحصري'],
     ['أين أنا', 'السورة والآية والصفحة والجزء.', 'أين أنا، وين أنا'],
-    ['تفسير', 'فتح تفسير البرهان وقراءته بصوت الهاتف، للآية الحالية أو التي تذكرها.', 'تفسير الآية، تفسير سورة الملك آية ثلاثة، التفسير اللاحق'],
+    ['تفسير', 'فتح تفسير البرهان وقراءته بالصوت، للآية الحالية أو التي تذكرها.', 'تفسير الآية، تفسير سورة الملك آية ثلاثة، التفسير اللاحق'],
     ['اللغة / الإعراب', 'قراءة اللغة أو الإعراب من مجمع البيان للآية.', 'إعراب الآية'],
     ['معاني الآية', 'قراءة معاني الكلمات المشروحة في الآية.', 'معاني الآية، معاني سورة الناس آية أربعة'],
     ['معنى كلمة …', 'معنى الكلمة من الآية أو الصفحة أو السورة، ثم من المصحف كله.', 'معنى كلمة الصمد'],
@@ -38080,7 +38176,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت الهاتف.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم اختيار السورة التي يتلوها الأمر «استماع» إذا قيل وحده، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الصفحة تفتحان الميكروفون</b> من أي موضع في النص. ويمكن بالصوت أيضاً: سماع التفسير والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
