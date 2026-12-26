@@ -35724,7 +35724,14 @@ function voiceTapWait(fn, ms) {
         closeTextPopups();
         try { getSelection().removeAllRanges(); } catch (err) { /* ignore */ }
         if (scrollMoving()) scrollPause();
-        if (!voiceRec) startVoiceCommand();
+        if (!voiceRec) { startVoiceCommand(); return; }
+        // the microphone is open: two taps close it. What was playing carries
+        // on; if nothing was, the closing is told by a buzz and, with the
+        // spoken replies on, in words
+        const held = !!voiceHeld;
+        try { if (navigator.vibrate) navigator.vibrate([25, 60, 25]); } catch (err) { /* ignore */ }
+        voiceCancel();
+        if (voiceReplyOn && !held) voiceSay('أُغلق الميكروفون');
       }, 30);
       return;
     }
@@ -36448,7 +36455,7 @@ function renderVoiceTab() {
   optBox.style.cssText = 'margin:0 0 12px;';
   optBox.innerHTML = '<label class="voice-opt"><input type="checkbox" id="voiceReplyChk"' + (voiceReplyOn ? ' checked' : '') + '><span>الرد الصوتي<small>ينطق التطبيق جواب كل أمر، ويقرأ نتائج البحث والمحفوظات.</small></span></label>' +
     '<div id="vkBox"><div>صوت القراءة: <select id="vkSel"><option value="kareem">كريم (داخل التطبيق)</option><option value="phone">صوت الهاتف</option></select> <button type="button" id="vkTry">▶ تجربة</button></div><div id="vkSt"></div></div>' +
-    '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الشاشة تفتحان الميكروفون<small>نقرتان متتاليتان سريعتان على صفحة المصحف، أو القائمة الجانبية، أو نتائج البحث، أو التفسير. أما الأزرار فتبقى لوظائفها.</small></span></label>';
+    '<label class="voice-opt"><input type="checkbox" id="voiceDblChk"' + (voiceDblOn ? ' checked' : '') + '><span>نقرتان على الشاشة تفتحان الميكروفون<small>نقرتان متتاليتان سريعتان على صفحة المصحف، أو القائمة الجانبية، أو نتائج البحث، أو التفسير. ونقرتان أخريان تغلقانه قبل أن تتكلم. أما الأزرار فتبقى لوظائفها.</small></span></label>';
   optBox.querySelector('#voiceReplyChk').addEventListener('change', (e) => { setVoiceReply(e.target.checked); if (voiceReplyOn) voiceSay('شُغّل الرد الصوتي'); else voiceTtsStop(); });
   optBox.querySelector('#voiceDblChk').addEventListener('change', (e) => { voiceDblOn = e.target.checked; store.set('voice-dbltap', voiceDblOn ? 'on' : 'off'); });
   const vkSel = optBox.querySelector('#vkSel'), vkSt = optBox.querySelector('#vkSt');
@@ -38396,7 +38403,7 @@ function renderGuideTab() {
       { h: 'tab_recitation', i: ['c_reciter'], t: '<b>استماع</b>، وفيه أولاً <b>القرّاء</b>: النقر على اسم القارئ أو على زر «تفعيل» يجعله قارئ التلاوة (ويظهر «مفعّل»)، وزر «تحميل» ينزّل تلاوته كاملة لتعمل بدون إنترنت. والضغط المطوّل على اسم القارئ يُظهر «حذف القارئ» و«حذف التلاوة» المنزّلة. وتحت القرّاء حقل «إضافة قارئ بالاسم» لإضافة قارئ آخر.' },
       { i: ['c_selected'], t: 'ثم <b>سور وآيات مختارة</b>، وفيها قسمان يُملآن بالطريقة نفسها: اكتب اسم السورة، وضع علامة في مربع <b>سورة</b> لاختيارها كاملة، أو اكتب أرقام آيات منها (مثل: ٥ أو ١-٧ أو ٣، ٩). ولكل سورة ولآياتها عدد مرات <b>تكرار</b>. وبزر «+ إضافة سورة» تضيف سوراً أخرى.' },
       '١- <b>للاستماع</b>: زر <b>▶ تشغيل</b> يتلوها على شريط استماع السورة بالترتيب، وتُكرَّر بالعدد المختار. ٢- <b>للقراءة</b>: زر <b>قراءة</b> يعرضها تباعاً في صفحة مستقلة بتنسيق المصحف بلا صوت. وفي القسمين زر <b>حفظ</b> يحفظ الاختيار في المحفوظات بالاسم الذي تكتبه.',
-      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الشاشة تفتحان الميكروفون</b> من صفحة المصحف والقائمة الجانبية والبحث والتفسير. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
+      { h: 'tab_voice', i: ['c_voice'], t: '<b>أوامر صوتية</b>: زر «ابدأ أمراً صوتياً»، ثم قائمة الأوامر كلها، ولكل أمر شرحه وأمثلة لما يقال. والأوامر تحتاج غالباً إلى الإنترنت. وفيه خياران: <b>الرد الصوتي</b> ينطق جواب كل أمر، و<b>نقرتان على الشاشة تفتحان الميكروفون</b> من صفحة المصحف والقائمة الجانبية والبحث والتفسير، ونقرتان أخريان تغلقانه. ويمكن بالصوت أيضاً: سماع التفسير وفضل السورة والمعاني والأدعية ونتائج البحث، والتحكم في التلاوة («تابع»، «كرر ثلاث مرات»، «الآية اللاحقة»، «أسرع»)، وحفظ الصفحة والآية، ومعرفة موضع الختمة والاستماع منها. والآيات تُسمع بصوت القارئ، أما التفسير والمعاني والأدعية فبصوت كريم الذي في التطبيق، ويُنزَّل مرة واحدة عند تفعيل الرد الصوتي ثم يعمل دون إنترنت، أو بصوت الهاتف إن اختير.' },
       { h: 'tab_font', t: '<b>التخطيط</b>: إعدادات العرض، في خمسة أقسام من الأعلى إلى الأسفل:' },
       { i: ['c_font1'], t: '١. <b>نص المصحف</b>: عثماني (رسم المصحف)، أو إملائي بتشكيل كامل، أو مجرّد بدون تشكيل.' },
       { i: ['c_font2'], t: '٢. <b>طريقة العرض</b>: <b>قياسي</b> بخمسة عشر سطراً في الصفحة كالمصحف الورقي، أو <b>حر</b> يكبر خطه ويصغر وتتصل صفحاته.' },
