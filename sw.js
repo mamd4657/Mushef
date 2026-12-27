@@ -1,8 +1,8 @@
-const CACHE_NAME = 'mushaf-cache-v234';
+const CACHE_NAME = 'mushaf-cache-v235';
 // Book files (books/<id>/NNN.json - تفسير البرهان etc.), one per surah: served
 // cache-first from their own cache, which app updates never clear.
 const BOOKS_CACHE_NAME = 'mushaf-books-v1';
-const APP_SHELL = ['./', './index.html', './manifest.json'];
+const APP_SHELL = ['./index.html', './manifest.json'];
 // Recitation audio downloaded via the "⬇" download manager in the app is
 // stored in this separate cache (page JS writes to it directly through the
 // Cache API - see downloadAudioUrl() in work.html). This worker's only job
@@ -31,12 +31,25 @@ function savedCopy(request) {
     return p;
   }));
 }
-// once this version holds the page, older copies of the app go
+// once this version holds the page, older copies of the app go (never a newer
+// one: a version just installed may be waiting beside this one)
 function dropOlderAppCaches() {
-  return caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && appVersionOf(k) >= 0).map((k) => caches.delete(k))));
+  return caches.keys().then((keys) => Promise.all(keys.filter((k) => appVersionOf(k) >= 0 && appVersionOf(k) < appVersionOf(CACHE_NAME)).map((k) => caches.delete(k))));
+}
+const pageTag = (r) => (r && (r.headers.get('etag') || r.headers.get('last-modified'))) || '';
+function refreshPage() {
+  return Promise.all([caches.open(CACHE_NAME), fetch('./index.html', { cache: 'no-cache' })]).then(([cache, resp]) => {
+    if (!resp || !resp.ok) return undefined;
+    return cache.match('./index.html').then((old) => {
+      if (old && pageTag(old) && pageTag(old) === pageTag(resp)) return dropOlderAppCaches(); // nothing new
+      return cache.put('./index.html', resp).then(() => dropOlderAppCaches()).then(() => (old
+        ? self.clients.matchAll({ type: 'window' }).then((cs) => cs.forEach((c) => c.postMessage({ type: 'mushaf-update-ready' })))
+        : undefined));
+    });
+  });
 }
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {}));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL.map((u) => new Request(u, { cache: 'no-cache' })))).catch(() => {}));
   self.skipWaiting();
 });
 self.addEventListener('activate', (event) => {
@@ -51,7 +64,15 @@ self.addEventListener('activate', (event) => {
   }));
   self.clients.claim();
 });
+// This version's own copy of the page can be missing (its download was cut
+// short, or the version before it cleared it away while handing over): looked
+// at once, a little after this version starts serving, and fetched if so.
+let copyChecked = false;
+function checkOwnCopy() {
+  return new Promise((r) => setTimeout(r, 9000)).then(() => caches.open(CACHE_NAME)).then((c) => c.match('./index.html')).then((have) => (have ? undefined : refreshPage())).catch(() => { copyChecked = false; });
+}
 self.addEventListener('fetch', (event) => {
+  if (!copyChecked) { copyChecked = true; event.waitUntil(checkOwnCopy()); }
   if (event.request.method !== 'GET') return;
   let hostname = '';
   try { hostname = new URL(event.request.url).hostname; } catch (e) { /* ignore */ }
@@ -90,6 +111,22 @@ self.addEventListener('fetch', (event) => {
         }))
       )
     );
+    return;
+  }
+  // The app's own page: the saved copy is shown at once, with no waiting for
+  // the network. A few seconds later - once it has opened - the site is asked
+  // whether it has a newer one; if so it is saved, and used from the next
+  // opening on (see the page's update script).
+  const reqUrl = new URL(event.request.url);
+  const scope = new URL('./', self.location.href);
+  if (reqUrl.origin === scope.origin && (reqUrl.pathname === scope.pathname || reqUrl.pathname === scope.pathname + 'index.html')) {
+    event.respondWith(savedCopy('./index.html').then((hit) => hit || savedCopy('./')).then((hit) => {
+      if (hit) { event.waitUntil(new Promise((r) => setTimeout(r, 6000)).then(refreshPage).catch(() => {})); return hit; }
+      return fetch(event.request, { cache: 'no-cache' }).then((resp) => {
+        if (resp && resp.ok) { const copy = resp.clone(); event.waitUntil(caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy)).catch(() => {})); }
+        return resp;
+      });
+    }));
     return;
   }
   // Network-first with a time limit: an update published to the site still

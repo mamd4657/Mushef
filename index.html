@@ -272,11 +272,13 @@ body.dark-mode #ayahPopupContent{color:#EFE8D6;}
 body.dark-mode .ayah-content-tab.active{background:#232922;color:#E8B84B;}
 body.dark-mode .ayah-popup-title:active{background:#232922;}
 #overlay{position:fixed;inset:0;top:var(--sidebarTop,0px);background:rgba(33,28,20,.4);z-index:35;display:none;}
-#sidebar{position:fixed;top:var(--sidebarTop,0px);right:0;bottom:0;height:auto;width:min(420px,96vw);background:#FBF5E4;z-index:40;transform:translateX(100%);transition:transform .25s ease;box-shadow:-8px 0 24px rgba(0,0,0,.2);display:flex;flex-direction:column;}
-#sidebar.open{transform:translateX(0);}
+#sidebar{position:fixed;top:var(--sidebarTop,0px);right:0;bottom:0;height:auto;width:min(420px,96vw);background:#FBF5E4;z-index:40;transform:translateX(100%);visibility:hidden;transition:transform .25s ease,visibility 0s .25s;box-shadow:-8px 0 24px rgba(0,0,0,.2);display:flex;flex-direction:column;}
+#sidebar.open{transform:translateX(0);visibility:visible;transition:transform .25s ease,visibility 0s;}
 #overlay.show{display:block;}
-.sidebar-colheader{position:relative;display:flex;flex-shrink:0;border-bottom:2.5px solid #7B2E2E;min-height:34px;}
-#resumeBox,#resumeBoxKhatma{display:none;position:absolute;top:2px;bottom:2px;right:6px;z-index:2;align-items:center;justify-content:center;background:#7A5A00;color:#FFFFFF;border:2px solid #0E4433;border-radius:10px;font-family:sans-serif;font-size:18px;font-weight:800;letter-spacing:.2px;white-space:nowrap;overflow:hidden;padding:0 8px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);}
+.sidebar-colheader{position:relative;display:flex;flex-shrink:0;border-bottom:2.5px solid #7B2E2E;min-height:56px;background:#D6EEFF;}
+#resumeBox,#resumeBoxKhatma{display:none;position:absolute;top:50%;transform:translateY(-50%);height:42.8px;box-sizing:border-box;flex-direction:column;gap:3px;right:6px;z-index:2;align-items:center;justify-content:center;background:#7A5A00;color:#FFFFFF;border:2px solid #0E4433;border-radius:10px;font-family:sans-serif;font-size:18px;font-weight:800;letter-spacing:.2px;white-space:nowrap;overflow:hidden;padding:0 8px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);}
+#resumeBox .mbTo,#resumeBoxKhatma .mbTo{font-size:.76em;font-weight:700;line-height:1.05;letter-spacing:0;}
+#resumeBox .mbName,#resumeBoxKhatma .mbName{line-height:1.15;}
 body.dark-mode #resumeBox,body.dark-mode #resumeBoxKhatma{background:#7A5A00;color:#FFFFFF;border-color:#F6EFDC;}
 /* «العودة إلى العام»: the same light green as the numbers' frame in the
    general mushaf; «العودة إلى الختمة»: light violet, like the numbers' frame
@@ -315,7 +317,7 @@ body.dark-mode .sidebar-colheader-spacer{color:#D8CBAE;}
 .sidebar-colheader-labels .rowName{flex:1;min-width:0;}
 .sidebar-colheader-labels .pg,.sidebar-colheader-labels .ayahCount{flex:0 0 30px;text-align:center;}
 .sidebar-colheader-labels .placeIcon{flex:0 0 22px;text-align:center;}
-body.dark-mode .sidebar-colheader{border-color:#E8B84B;}
+body.dark-mode .sidebar-colheader{border-color:#E8B84B;background:#1D4159;}
 body.dark-mode .sidebar-colheader-spacer{border-color:#E8B84B;}
 body.dark-mode .sidebar-colheader-labels{color:#D8CBAE;}
 .sidebar-main{display:flex;flex:1;min-height:0;}
@@ -26375,6 +26377,7 @@ if (document.fonts && document.fonts.addEventListener) {
     // functions below re-measure - is what actually fixes that, not just
     // re-running the fit with the same poisoned numbers.
     widestSurahNameCache = null;
+    digitWidthCache.clear();
     widestHeaderMonthCache = null;
     if (typeof reflowRenderedBoundPages === 'function') reflowRenderedBoundPages();
     const bar = document.getElementById('floatingFrameBar');
@@ -26385,7 +26388,22 @@ if (document.fonts && document.fonts.addEventListener) {
   });
 }
 
+// Measuring all the book's lines takes a while and always gives the same
+// answer for one font and text, so the answer is kept for the next opening.
 function computeMaxLineRatio() {
+  let key = '';
+  try {
+    const st = document.querySelector('style');
+    const ready = !(document.fonts && document.fonts.check) || document.fonts.check('100px "' + quranFont + '"');
+    if (ready) key = [quranFont, quranText, PAGES.length, (document.getElementById('qtext-' + quranText) || { textContent: '' }).textContent.length, st ? st.textContent.length : 0, (navigator.userAgent.match(/(?:Chrome|Version|Firefox)\/\d+/) || [''])[0]].join('|');
+    const had = JSON.parse(store.get('line-ratio') || 'null');
+    if (key && had && had.k === key && had.v > 1) return had.v;
+  } catch (e) { key = ''; }
+  const v = measureMaxLineRatio();
+  if (key && v > 1) store.set('line-ratio', JSON.stringify({ k: key, v }));
+  return v;
+}
+function measureMaxLineRatio() {
   const REF = 100;
   const ratios = [];
   for (const page of PAGES) {
@@ -28124,6 +28142,15 @@ function computePageMeta(n, surahOverride, rubIndexOverride) {
   };
 }
 
+// What the gold bar's fitting depends on and comes to: the sizes of the bar
+// and of every box in it, the orientation, and whether fonts are still loading
+var barHtmlShown = '', barFitted = '';
+function barFitState(bar) {
+  const el = bar.querySelector('.frame-bar');
+  if (!el || !el.offsetWidth) return '';
+  const fonts = document.fonts ? document.fonts.status : '';
+  return [landscapeMode ? 1 : 0, fonts, globalThis.innerWidth].concat([el, ...el.querySelectorAll('.fbBookmarkSlot, .fbCircleSlot, .fbFromTo, .fbJuz, .fbHizb, .fbRub, .fbNameGroup, .fbNameZone, .fbNameText, .fbNums, .surah-place-icon')].map((x) => x.offsetWidth + 'x' + x.offsetHeight + '@' + x.offsetLeft)).join('|');
+}
 function updateFloatingFrameBar(n, surahOverride, rubIndexOverride) {
   const bar = document.getElementById('floatingFrameBar');
   if (!bar) return;
@@ -28141,9 +28168,16 @@ function updateFloatingFrameBar(n, surahOverride, rubIndexOverride) {
     return;
   }
   const barMeta = computePageMeta(n, surahOverride, rubIndexOverride);
-  bar.innerHTML = buildFrameBarHTML(n, barMeta);
+  const html = buildFrameBarHTML(n, barMeta);
   setSidebarCurrent(n, barMeta.surahId, barMeta.juz);
-  fitFloatingFrameBar(bar);
+  // the very same bar as the one already fitted: not built and fitted again
+  const same = barHtmlShown === html && !!bar.querySelector('.fbMiddle') && barFitted !== '' && barFitted === barFitState(bar);
+  if (!same) {
+    bar.innerHTML = html;
+    barHtmlShown = html;
+    fitFloatingFrameBar(bar);
+    barFitted = barFitState(bar);
+  }
   positionFloatingFrameBar();
   fixFirstLineRubClearance();
   // The floating bar's own height can change with its content (a longer
@@ -28165,7 +28199,8 @@ function updateFloatingFrameBar(n, surahOverride, rubIndexOverride) {
   // the common case, which is already correct immediately.
   requestAnimationFrame(() => {
     if (bar.querySelector('.fbMiddle')) {
-      fitFloatingFrameBar(bar);
+      // (only if something in it did settle to another size meanwhile)
+      if (barFitted === '' || barFitted !== barFitState(bar)) { fitFloatingFrameBar(bar); barFitted = barFitState(bar); }
       positionFloatingFrameBar();
     }
     fixFirstLineRubClearance();
@@ -28389,20 +28424,31 @@ function measureWithFontOf(el, measure) {
   probe.remove();
   return result;
 }
+var digitWidthCache = new Map();
 function measureDigitWidth(el) {
   // Arabic-Indic digits render at a uniform (tabular) width within one
   // font, so one glyph's width covers every possible digit 0-9.
-  return measureWithFontOf(el, (probe) => { probe.textContent = '٠'; return localRect(probe).width; }) || 8;
+  // (kept per font: each measuring makes the browser lay the page out anew)
+  const font = getComputedStyle(el).font;
+  const had = digitWidthCache.get(font);
+  if (had) return had;
+  const w = measureWithFontOf(el, (probe) => { probe.textContent = '٠'; return localRect(probe).width; });
+  if (w) digitWidthCache.set(font, w);
+  return w || 8;
 }
 function measureWidestSurahNameWidth(el) {
   const font = getComputedStyle(el).font;
   if (widestSurahNameCache && widestSurahNameCache.font === font) return widestSurahNameCache.width;
   const width = measureWithFontOf(el, (probe) => {
-    let max = 0;
+    // all the names at once, one under another: laid out a single time
     for (const sid in SURAH_NAMES) {
-      probe.textContent = SURAH_NAMES[sid];
-      max = Math.max(max, localRect(probe).width);
+      const d = document.createElement('div');
+      d.style.width = 'max-content';
+      d.textContent = SURAH_NAMES[sid];
+      probe.appendChild(d);
     }
+    let max = 0;
+    for (const d of probe.children) max = Math.max(max, localRect(d).width);
     return max;
   }) || 40;
   widestSurahNameCache = { font, width };
@@ -38106,7 +38152,8 @@ function updateResumeBox() {
       box.addEventListener('click', (e) => { e.stopPropagation(); switchMushaf(id); });
       head.appendChild(box);
     }
-    box.textContent = MUSHAF_NAMES[id];
+    if (!box.firstChild) box.innerHTML = '<span class="mbTo">العودة إلى</span><span class="mbName"></span>';
+    box.lastChild.textContent = MUSHAF_NAMES[id];
     box.classList.toggle('mushaf-on', id === mushafId);
     return box;
   });
@@ -39969,6 +40016,8 @@ function toArabicDigits(n) {
 
 const AR_D = '٠١٢٣٤٥٦٧٨٩';
 function isMarkerTok(tok) {
+  const last = tok.charCodeAt(tok.length - 1);
+  if ((last < 0x660 || last > 0x669) && last !== 0x6DE) return false; // an ordinary word: the usual case
   const stripped = tok.replace(/۞/g, '');
   return stripped.length > 0 && [...stripped].every((ch) => AR_D.indexOf(ch) !== -1);
 }
@@ -39980,21 +40029,54 @@ function markerValue(tok) {
 // Every ayah is searched in BOTH spellings - the Uthmani rasm and the imla'i
 // text - whichever one is on screen, so a query typed either way (الصلاة /
 // الصلوة, داود, ها أنتم, السماوات / السموات ...) finds the same ayat.
-let searchAltMap = null;
-function searchAltTexts(surah, ayah) {
-  if (!searchAltMap) {
-    searchAltMap = new Map();
-    ['uthmani', 'simple'].forEach((id) => {
-      readQuranTextFile(id).ayahs.forEach((a) => {
-        const key = a.s + ':' + a.a;
-        // stand-alone waqf signs dropped so a phrase still matches across them (كَلَّآ ۖ إِنَّهُۥ)
-        const t = hafsDisplayForm(a.words.filter((w) => !/^[\u06D6-\u06DC\u06DE\u06E9]$/.test(w)).join(' '));
-        if (!searchAltMap.has(key)) searchAltMap.set(key, []);
-        searchAltMap.get(key).push({ text: t, norm: normalizeArabic(t) });
-      });
+// Worked out for an ayah only when it is asked for (and for all of them
+// quietly, in idle moments after the app has opened): doing the whole book at
+// once was the longest single step of opening the mushaf.
+let searchRaw = null;
+const searchAltDone = new Map();
+function searchRawTexts() {
+  if (!searchRaw) {
+    searchRaw = ['uthmani', 'simple'].map((id) => {
+      const m = new Map();
+      readQuranTextFile(id).ayahs.forEach((a) => m.set(a.s + ':' + a.a, a.words));
+      return m;
     });
   }
-  return searchAltMap.get(surah + ':' + ayah) || [];
+  return searchRaw;
+}
+function searchAltTexts(surah, ayah) {
+  const key = surah + ':' + ayah;
+  let r = searchAltDone.get(key);
+  if (r) return r;
+  r = [];
+  searchRawTexts().forEach((m) => {
+    const words = m.get(key);
+    if (!words) return;
+    // stand-alone waqf signs dropped so a phrase still matches across them (كَلَّآ ۖ إِنَّهُۥ)
+    const t = hafsDisplayForm(words.filter((w) => !/^[\u06D6-\u06DC\u06DE\u06E9]$/.test(w)).join(' '));
+    r.push({ text: t, norm: normalizeArabic(t) });
+  });
+  searchAltDone.set(key, r);
+  return r;
+}
+class SearchItem {
+  constructor(page, surah, ayah, text) { this.page = page; this.surah = surah; this.ayah = ayah; this.text = text; }
+  get norm() { return this._norm === undefined ? (this._norm = normalizeArabic(this.text)) : this._norm; }
+  get alts() { return searchAltTexts(this.surah, this.ayah); }
+  get imla() { const a = this.alts; return a[a.length - 1] || null; }
+}
+// so the first search is quick too
+function warmSearchTexts() {
+  const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 3000 }) : (f) => setTimeout(() => f({ timeRemaining: () => 8 }), 60);
+  if (!searchIndex) searchIndex = buildSearchIndex();
+  const list = searchIndex;
+  let i = 0;
+  const step = (dl) => {
+    let n = 0;
+    while (i < list.length && (n < 4 || dl.timeRemaining() > 3) && n < 400) { const it = list[i++]; void it.norm; void it.alts; n++; }
+    if (i < list.length) idle(step); else searchRaw = null; // all done: the raw words aren't needed any more
+  };
+  idle(step);
 }
 function buildSearchIndex() {
   const idx = [];
@@ -40015,8 +40097,7 @@ function buildSearchIndex() {
         if (isMarkerTok(tok)) {
           const ayahNo = markerValue(tok);
           const text = buffer.join(' ');
-          const alts = searchAltTexts(currentSurah, ayahNo);
-          idx.push({ page: startPage, surah: currentSurah, ayah: ayahNo, text, norm: normalizeArabic(text), alts, imla: alts[alts.length - 1] || null });
+          idx.push(new SearchItem(startPage, currentSurah, ayahNo, text));
           buffer = [];
         } else {
           buffer.push(tok);
@@ -41490,6 +41571,7 @@ setTimeout(() => {
   openSidebar('surah', true);
   homeArmed = true;
   setTimeout(precomputeOtherOrientationInBackground, 600);
+  setTimeout(warmSearchTexts, 5000);
  } catch (e) {
   // Whatever failed, this is the one place that guarantees the person
   // actually sees it - silently swallowing an init-time exception is
