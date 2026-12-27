@@ -275,6 +275,9 @@ body.dark-mode .ayah-popup-title:active{background:#232922;}
 #sidebar{position:fixed;top:var(--sidebarTop,0px);right:0;bottom:0;height:auto;width:min(420px,96vw);background:#FBF5E4;z-index:40;transform:translateX(100%);visibility:hidden;transition:transform .25s ease,visibility 0s .25s;box-shadow:-8px 0 24px rgba(0,0,0,.2);display:flex;flex-direction:column;}
 #sidebar.open{transform:translateX(0);visibility:visible;transition:transform .25s ease,visibility 0s;}
 #overlay.show{display:block;}
+/* the loading words: unseen in a quick opening, there after two seconds */
+.boot-wait{opacity:0;animation:bootWait .3s linear 2s forwards;}
+@keyframes bootWait{to{opacity:1;}}
 .sidebar-colheader{position:relative;display:flex;flex-shrink:0;border-bottom:2.5px solid #7B2E2E;min-height:56px;background:#D6EEFF;}
 #resumeBox,#resumeBoxKhatma{display:none;position:absolute;top:50%;transform:translateY(-50%);height:42.8px;box-sizing:border-box;flex-direction:column;gap:3px;right:6px;z-index:2;align-items:center;justify-content:center;background:#7A5A00;color:#FFFFFF;border:2px solid #0E4433;border-radius:10px;font-family:sans-serif;font-size:18px;font-weight:800;letter-spacing:.2px;white-space:nowrap;overflow:hidden;padding:0 8px;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);}
 #resumeBox .mbTo,#resumeBoxKhatma .mbTo{font-size:.76em;font-weight:700;line-height:1.05;letter-spacing:0;}
@@ -1353,7 +1356,7 @@ body.dark-mode .search-match-highlight{background:#FFCA2899;}
     <div id="measureRef" class="vSlot"><div class="page-frame"><div class="pageLinesX"></div></div></div>
   </div>
   <div id="vScrollWrap">
-    <div id="boundPagesContainer"><div style="text-align:center;color:#7A7360;padding:60px 16px;font-family:sans-serif;font-size:16px;line-height:2;">جارٍ تحميل المصحف…<br>قد يستغرق التحميل الأول دقيقة أو أكثر إذا كان الاتصال بطيئاً، فأبقِ الصفحة مفتوحة حتى يكتمل.</div></div>
+    <div id="boundPagesContainer"><div class="boot-wait" style="text-align:center;color:#7A7360;padding:60px 16px;font-family:sans-serif;font-size:16px;line-height:2;">جارٍ تحميل المصحف…<br>قد يستغرق التحميل الأول دقيقة أو أكثر إذا كان الاتصال بطيئاً، فأبقِ الصفحة مفتوحة حتى يكتمل.</div></div>
   </div>
   <div id="freeScrollWrap" style="display:none;position:fixed;left:0;right:0;bottom:0;overflow-y:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:8px;">
     <div id="freePagesContainer"></div>
@@ -41452,7 +41455,8 @@ setTimeout(() => {
   clearReciteHighlight();
   clearAyahTapSelection();
 
-  boundPagesContainer.innerHTML = '<div style="text-align:center;color:#7A7360;padding:60px 0;">...جارٍ تحضير الصفحات</div>';
+  // (what #boundPagesContainer holds until then - «جارٍ تحميل المصحف» - shows
+  // itself only when the opening takes more than two seconds: see .boot-wait)
   await ensureFontLoaded();
 
   const savedLandscapeState = store.get('landscape-state');
