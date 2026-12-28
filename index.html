@@ -27480,7 +27480,8 @@ document.addEventListener('pointerdown', (e) => {
 function ghResumeCheck() {
   const lay = window.ghResumeLayer;
   if (!lay || backLayerStack.indexOf(lay) !== -1) return;
-  if (backLayerStack.length && backLayerStack[backLayerStack.length - 1] !== closeScrollLayer) return; // something else still open
+  const open = backLayerStack.filter((f) => !f.tjLine); // (a red line of the recitation correction is no window)
+  if (open.length && open[open.length - 1] !== closeScrollLayer) return; // something else still open
   window.ghResumeLayer = null;
   if (scrollEnabled() && !scrollMoving()) { if (layoutMode === 'free') startFreeAutoScroll(); else resumeAutoScroll(); }
 }
@@ -29888,7 +29889,7 @@ function initFreeSwipe() {
         freeTapPaused = false;
         if (was) pauseFreeAutoScroll();
         else { hideGharib(); startFreeAutoScroll(); }
-      } else if (was) { pauseFreeAutoScroll(true); freeTapPaused = true; }   // reading a word stops it, still switched on (a tap sets it moving again)
+      } else if (was) { pauseFreeAutoScroll(true); freeTapPaused = true; wbwScrollWaits = wbwPending.length > 0; }   // reading a word stops it, still switched on, until the word has been heard
     } else if (freeSwipeAxis === 'x') {
       const p = localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
       const dx = p.x - freeTouchStartX;
@@ -29908,7 +29909,7 @@ function initFreeSwipe() {
       const t = e.changedTouches[0], pe = localPoint(t.clientX, t.clientY);
       if (shortDownStroke(pe.x - freeTouchStartX, pe.y - freeTouchStartY)) {
         diagBegin('down', freeTouchCX, freeTouchCY, t.clientX, t.clientY);
-        if (diagEnd(true) && was && freeAutoScrolling) { pauseFreeAutoScroll(true); freeTapPaused = true; }
+        if (diagEnd(true) && was && freeAutoScrolling) { pauseFreeAutoScroll(true); freeTapPaused = true; wbwScrollWaits = true; }
       }
     }
     freeTouchStartX = null;
@@ -29986,6 +29987,7 @@ function freeAutoScrollStep(ts) {
 function startFreeAutoScroll() {
   ensureScrollLayer();
   freeTapPaused = false;
+  wbwScrollWaits = false;
   freeAutoScrolling = true;
   freeAutoLastTs = null;
   paintScrollArrows();
@@ -30667,7 +30669,7 @@ function handleTextTap(target) {
     if (moving) {
       const w = target && target.closest ? target.closest('.gharib') : null;
       if (w && gharibOn && !wbwOn && !w.closest('#swipeOverlay')) showGharib(w);
-      else if (wbwOn && target && target.closest) { const was = wbwTapPt; wbwTapPt = pt; if (tapOnWord(target)) wbwHandleTap(target); wbwTapPt = was; }
+      else if (wbwOn && target && target.closest) { const was = wbwTapPt; wbwTapPt = pt; if (tapOnWord(target)) { if (wbwHandleTap(target)) wbwScrollWaits = true; } wbwTapPt = was; }
       return;
     }
     const was = wbwTapPt;
@@ -30683,7 +30685,7 @@ function handleTextTapNow(target) {
   const enabled = scrollEnabled(), moving = scrollMoving();
   if (wbwOn) {
     const onWord = !!target && !!target.closest && tapOnWord(target);
-    if (onWord && wbwHandleTap(target)) { if (moving) scrollPause(); return; }
+    if (onWord && wbwHandleTap(target)) { if (moving) { scrollPause(); wbwScrollWaits = true; } return; }
     if (gharibOpen() || getTapSelectedAyah() || ayahPopupEl.style.display !== 'none') { closeTextPopups(); return; }
     if (enabled) { if (moving) scrollPause(); else scrollResumeAfterTap(); return; }
     // the ayah number still opens the ayah's window
@@ -30972,7 +30974,7 @@ function setWbwOn(on, announce) {
   wbwOn = !!on;
   store.set('wbw', wbwOn ? 'on' : 'off');
   document.body.classList.toggle('wbw-on', wbwOn);
-  if (!wbwOn) wbwStop();
+  if (!wbwOn) { wbwStop(); wbwScrollWaits = false; }
   else if (wbwKeep) wbwFetchAllTimings();
   if (announce) toast(wbwOn ? 'قراءة الكلمات مفعّلة' : 'قراءة الكلمات متوقفة', true);
 }
@@ -31008,7 +31010,18 @@ function wbwAddWord(hit, fresh) {
 function wbwArmGroup() {
   clearTimeout(wbwGatherTimer);
   const token = wbwToken;
-  wbwGatherTimer = setTimeout(() => { wbwGatherTimer = 0; if (token === wbwToken) wbwPlayGroup(token); }, wbwWindowMs);
+  wbwGatherTimer = setTimeout(() => { wbwGatherTimer = 0; if (token === wbwToken) wbwPlayGroup(token).catch(() => {}).then(() => setTimeout(() => wbwScrollOn(token), 300)); }, wbwWindowMs);
+}
+// The auto-scroll was moving when the word was chosen: once the word (or the
+// group of words) has been heard, it goes on. Not if another word was chosen
+// meanwhile (then after that one), nor if something was opened.
+let wbwScrollWaits = false;
+function wbwScrollOn(token) {
+  if (!wbwScrollWaits || token !== wbwToken || wbwGatherTimer) return;
+  if (freeFingerDown || boundFingerDown) { setTimeout(() => wbwScrollOn(token), 300); return; }
+  wbwScrollWaits = false;
+  if (!scrollEnabled() || scrollMoving() || reciting || gharibOpen() || ayahPopupEl.style.display !== 'none' || sidebar.classList.contains('open')) return;
+  scrollResumeAfterTap();
 }
 
 // ---- the finger's gestures on the text (both layouts) ----
@@ -31176,7 +31189,7 @@ function diagEnd(valid = true) {
   if (!valid) {
     if (d.kind === 'down' && d.shown && d.added) {
       wbwPending = wbwPending.filter((w) => w !== d.shown.hit);
-      if (wbwPending.length) { wbwShowHighlight(); wbwArmGroup(); } else wbwStop();
+      if (wbwPending.length) { wbwShowHighlight(); wbwArmGroup(); } else { wbwStop(); setTimeout(() => wbwScrollOn(wbwToken), 300); }
     } else if (d.kind === 'down' && wbwPending.length) wbwArmGroup();
     return false;
   }
@@ -37287,7 +37300,7 @@ function initBoundSwipe() {
         // the one switch of the auto-scroll: moving before this touch -> stop; otherwise start
         if (was) stopAutoScroll();
         else { hideGharib(); if (autoPlaying) stopAutoScroll(); startAutoScroll(); }
-      } else if (was) pauseAutoScroll();   // reading a word stops it, still switched on (a tap sets it moving again)
+      } else if (was) { pauseAutoScroll(); wbwScrollWaits = wbwPending.length > 0; }   // reading a word stops it, still switched on, until the word has been heard
     } else if (boundSwipeAxis === 'x') {
       const p = e.changedTouches.length ? localPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY) : null;
       const dx = p ? p.x - boundTouchStartX : 0;
@@ -37312,7 +37325,7 @@ function initBoundSwipe() {
       const t = e.changedTouches[0], pe = localPoint(t.clientX, t.clientY);
       if (shortDownStroke(pe.x - boundTouchStartX, pe.y - boundTouchStartY)) {
         diagBegin('down', touchStartClientX, touchStartClientY, t.clientX, t.clientY);
-        if (diagEnd(true) && autoPlaying && autoRafId) pauseAutoScroll();
+        if (diagEnd(true) && autoPlaying && autoRafId) { pauseAutoScroll(); wbwScrollWaits = true; }
       }
     }
     boundTouchStartX = null;
@@ -37845,6 +37858,7 @@ function startAutoScroll() {
 }
 function resumeAutoScroll() {
   if (!autoPlaying) return;
+  wbwScrollWaits = false;
   lastFrameTime = 0;
   autoRafId = requestAnimationFrame(autoScrollStep);
 }

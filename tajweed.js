@@ -823,9 +823,73 @@
     }
     return out;
   }
+  // The same, for a reader who goes back: a word begun and left («يَحكُ…
+  // يَحكُم»), or a few words said again to put them right, without a pause.
+  // At any moment the reading may return to the beginning of an earlier word
+  // (starts[i]: a word begins at exp[i]), which costs a little (GO_BACK), so
+  // it is only seen where at least two sounds really are said again.
+  // path: also tells where he went back: [{ j, s, i }] - at heard[j], having
+  // reached exp[i], he returned to exp[s].
+  const GO_BACK = 1.5;
+  function backCosts(exp, starts, heard, path) {
+    const n = exp.length, m = heard.length;
+    let P = new Float32Array(n + 1);
+    for (let i = 0; i <= n; i++) P[i] = i;
+    const op = path ? new Uint8Array((n + 1) * (m + 1)) : null, from = path ? new Map() : null;
+    if (op) for (let i = 1; i <= n; i++) op[i] = 2;
+    for (let j = 1; j <= m; j++) {
+      const N = new Float32Array(n + 1), c = heard[j - 1], o = j * (n + 1);
+      N[0] = P[0] + 1; if (op) op[o] = 1;
+      for (let i = 1; i <= n; i++) {
+        let v = P[i - 1] + (exp[i - 1] === c ? 0 : 1), k = 0;
+        if (P[i] + 1 < v) { v = P[i] + 1; k = 1; }
+        if (N[i - 1] + 1 < v) { v = N[i - 1] + 1; k = 2; }
+        N[i] = v; if (op) op[o + i] = k;
+      }
+      if (j < m) {
+        let mn = Infinity, mi = -1, any = false;
+        const back = [];
+        for (let i = n; i >= 0; i--) {
+          if (starts[i] && mn + GO_BACK < N[i]) { back.push([i, mn + GO_BACK, mi]); any = true; }
+          if (N[i] < mn) { mn = N[i]; mi = i; }
+        }
+        if (any) {
+          for (const [i, v, src] of back) { N[i] = v; if (op) { op[o + i] = 3; from.set(o + i, src); } }
+          for (let i = 1; i <= n; i++) if (N[i - 1] + 1 < N[i]) { N[i] = N[i - 1] + 1; if (op) op[o + i] = 2; }
+        }
+      }
+      P = N;
+    }
+    if (!path) return P;
+    let i = n, j = m;
+    while (i > 0 || j > 0) {
+      const at = j * (n + 1) + i, k = op[at];
+      if (k === 3) { const src = from.get(at); path.unshift({ j, s: i, i: src }); i = src; }
+      else if (k === 2) i--;
+      else if (k === 1) j--;
+      else { i--; j--; }
+    }
+    return P;
+  }
   // for choosing where a stretch is (not for judging it): madd lengths,
   // ghunnah / ikhfa / qalqalah marks and the like don't count
   const sq = (t) => t.replace(/[ڇؙۜـ۪]/g, '').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/([اۥۦ])\1+/g, '$1');
+  // where each sound of sq(t) is in t
+  function sqAt(t) {
+    const at = []; let last = '';
+    for (let i = 0; i < t.length; i++) {
+      const c = sq(t[i]); if (!c) continue;
+      if (c === last && 'اۥۦ'.includes(c)) continue;
+      at.push(i); last = c;
+    }
+    return at;
+  }
+  // the words of a reference by where they begin in sq(its script): place -> word
+  function wordStarts(ref) {
+    const at = sqAt(ref.phonemes), out = [];
+    ref.spans.forEach(([x], k) => { let i = 0; while (i < at.length && at[i] < x) i++; if (i < at.length) out[i] = k; });
+    return out;
+  }
   const ISTIADHA = 'ءَعُوذُبِللَااهِمِنَششَيطَاانِررَجِۦۦم';
 
   // the ayat on the screen now (the basmala over a surah as its ayah 0), in order
@@ -857,7 +921,7 @@
     if (!vis.length) return null;
     const lists = {};
     for (const v of vis) if (!lists[v.s]) lists[v.s] = await ayatOf(v.s);
-    let best = null;
+    let best = null, bestB = null;      // bestB: allowing for words said again
     const maxLen = Math.round(h.length * 1.7) + 12;
     // (the same words in two places - the basmala, «ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ» -
     // go to the one nearer the last stretch)
@@ -885,39 +949,54 @@
           }
           exp += whole;
         }
-        const cost = prefixCosts(sq(exp), h);
-        for (const [len, ea, ek] of ends) {
-          const c = cost[Math.min(cost.length - 1, sq(exp.slice(0, len)).length)] + near;
+        const sexp = sq(exp), cost = prefixCosts(sexp, h);
+        const starts = []; starts[0] = true;
+        const at = ends.map(([len]) => { const x = Math.min(cost.length - 1, sq(exp.slice(0, len)).length); starts[x] = true; return x; });
+        const costB = backCosts(sexp, starts, h);
+        ends.forEach(([, ea, ek], q) => {
+          const c = cost[at[q]] + near, cb = costB[at[q]] + near;
           if (!best || c < best.c) best = { c, s: v.s, a0: v.a, w0, ea, ek };
-        }
+          if (!bestB || cb < bestB.c) bestB = { c: cb, s: v.s, a0: v.a, w0, ea, ek };
+        });
       }
     }
     if (!best) return null;
-    const L = lists[best.s], nA = L.length - 1;
     // the exact reading of the best few ends, the last word as stopped on
-    const exact = (a0, w0, ea, ek) => {
-      const parts = [];
-      for (let a = a0; a <= ea; a++) {
-        const Ay = L[a];
-        const from = a === a0 ? w0 : 0, to = a === ea ? ek : Ay.w.length;
-        if (to > from) parts.push({ a, from, to, ref: refOf(Ay, from, to) });
+    const settle = (best, back) => {
+      const L = lists[best.s], nA = L.length - 1;
+      const exact = (a0, w0, ea, ek) => {
+        const parts = [];
+        for (let a = a0; a <= ea; a++) {
+          const Ay = L[a];
+          const from = a === a0 ? w0 : 0, to = a === ea ? ek : Ay.w.length;
+          if (to > from) parts.push({ a, from, to, ref: refOf(Ay, from, to) });
+        }
+        return parts;
+      };
+      let pick = null;
+      for (let dk = -1; dk <= 1; dk++) {
+        let ea = best.ea, ek = best.ek + dk;
+        if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = L[ea].w.length; }
+        if (ek > L[ea].w.length) { if (ea + 1 > nA || !L[ea + 1]) continue; ea += 1; ek = 1; }
+        if (ea === best.a0 && ek <= best.w0) continue;
+        const parts = exact(best.a0, best.w0, ea, ek);
+        const exp = sq(parts.map((p) => p.ref.phonemes).join(''));
+        let c, cuts = [];
+        if (back) {
+          const starts = wordStarts(E().join(parts.map((p) => [p.ref, p.from])));
+          c = backCosts(exp, starts.map((k) => k !== undefined), h, cuts)[exp.length];
+        } else c = E().distance(exp, h);
+        if (!pick || c < pick.c) pick = { c, parts, ea, ek, cuts };
       }
-      return parts;
+      return pick && { c: pick.c, cost: pick.c / Math.max(1, h.length), s: best.s, parts: pick.parts, end: { a: pick.ea, k: pick.ek }, cuts: pick.cuts };
     };
-    const candidates = [];
-    for (let dk = -1; dk <= 1; dk++) {
-      let ea = best.ea, ek = best.ek + dk;
-      if (ek < 1) { if (ea - 1 < best.a0) continue; ea -= 1; ek = L[ea].w.length; }
-      if (ek > L[ea].w.length) { if (ea + 1 > nA || !L[ea + 1]) continue; ea += 1; ek = 1; }
-      if (ea === best.a0 && ek <= best.w0) continue;
-      const parts = exact(best.a0, best.w0, ea, ek);
-      const c = E().distance(sq(parts.map((p) => p.ref.phonemes).join('')), h);
-      candidates.push({ c, parts, ea, ek });
+    const plain = settle(best, false);
+    // read again: only where that explains what was heard clearly better, and well
+    if (bestB && plain && bestB.c < Math.min(best.c, plain.c) - 0.4) {
+      const again = settle(bestB, true);
+      if (again && again.cuts.length && again.c < plain.c - 0.4 && again.cost <= 0.3) return again;
     }
-    candidates.sort((p, q) => p.c - q.c);
-    const pick = candidates[0];
-    if (!pick) return null;
-    return { cost: pick.c / Math.max(1, h.length), s: best.s, parts: pick.parts, end: { a: pick.ea, k: pick.ek } };
+    return plain;
   }
 
   // The lam: always light (tarqiq), except the lam of the divine name after
@@ -971,6 +1050,91 @@
     return KEEP.has(n.rule);
   }
 
+  // Every word of a stretch with what was wrong in it. Where the reader went
+  // back, each going is judged on its own, and a word counts as it was read
+  // the last time: what was left or said again is passed over.
+  function judgeWords(h, place, owner, L) {
+    const eng = E(), out = new Array(owner.length).fill(null);
+    const whole = eng.join(place.parts.map((p) => [p.ref, p.from]));
+    const goes = [];
+    if (place.cuts && place.cuts.length) {
+      const starts = wordStarts(whole), at = sqAt(h.heard);
+      const wordAt = (i) => { let k = 0; for (let x = 0; x < i; x++) if (starts[x] !== undefined) k = starts[x]; return k; };
+      let w = 0, j = 0;
+      for (const c of place.cuts) { goes.push({ w, z: wordAt(c.i) + 1, j, e: at[c.j] }); w = starts[c.s]; j = at[c.j]; }
+      goes.push({ w, z: owner.length, j, e: h.heard.length });
+    } else goes.push({ w: 0, z: owner.length, j: 0, e: h.heard.length });
+    let until = Infinity;
+    for (let g = goes.length - 1; g >= 0; g--) {
+      const { w, z, j, e } = goes[g];
+      const stop = Math.min(z, until);          // the words from here on were read again later
+      until = Math.min(until, w);
+      if (stop <= w) continue;
+      let ref = whole;
+      if (goes.length > 1) {
+        const parts = [];
+        for (let k = w; k < z;) { const [a, u] = owner[k]; let q = k; while (q < z && owner[q][0] === a) q++; parts.push([refOf(L[a], u, u + q - k), u]); k = q; }
+        ref = eng.join(parts);
+      }
+      const cut = (v) => (v ? v.slice(j, e) : v);
+      const heard = h.heard.slice(j, e), frames = cut(h.frames);
+      const res = eng.listen(ref, heard, { heardProbs: cut(h.probs), minProb: 0.3, minProbJali: 0.7, heardTimes: cut(h.times), strict: true, shar: true });
+      const lams = lamNotes(ref, heard, frames, h.tf), bd = eng.boundaries(ref.phonemes, heard);
+      for (let k = w; k < stop; k++) {
+        const x = k - w, sp = ref.spans[x] || [0, 0];
+        if (!res[x]) continue;
+        out[k] = { notes: res[x].notes.concat(lams[x] || []).filter(keepNote), heard: heard.slice(bd[sp[0]], bd[sp[1]]), want: ref.phonemes.slice(sp[0], sp[1]) };
+      }
+    }
+    return out;
+  }
+  // a last word left unfinished, until it is read again or the reading goes on
+  // without it (or stops)
+  let unfinished = null, voiceNow = false;
+  function dropUnfinished() { if (unfinished) clearTimeout(unfinished.t); unfinished = null; }
+  function holdUnfinished(key, er) {
+    dropUnfinished();
+    const look = () => {
+      if (voiceNow || working || queue.length) { unfinished.t = setTimeout(look, 700); return; }
+      errors.set(key, er); unfinished = null; paint();
+    };
+    unfinished = { key, er, t: setTimeout(look, 3500) };
+  }
+
+  // ---- Back takes a red line away ----
+  // Once a word's box has been opened, its line is a step of Back beneath the
+  // box: the first Back (or the arrow) closes the box, the next one takes the
+  // line under that word away.
+  const lineLayers = new Map();
+  function clearError(key) {
+    errors.delete(key);
+    const fn = lineLayers.get(key);
+    if (fn) { lineLayers.delete(key); try { dropBackLayer(fn); } catch (e) { /* ignore */ } }
+  }
+  function armLine(key) {
+    let fn = lineLayers.get(key);
+    if (!fn) {
+      fn = () => {
+        lineLayers.delete(key);
+        const er = errors.get(key);
+        errors.delete(key); paint();
+        // a line on a page no longer in view goes too, but Back does what it
+        // would have done without it
+        if (er && visibleAyat().some((v) => v.s === er.s && v.a === er.a)) return;
+        const below = backLayerStack[backLayerStack.length - 1];
+        if (below) { dropBackLayer(below); below(); }
+      };
+      fn.tjLine = true;
+      lineLayers.set(key, fn);
+      pushBackLayer(fn);
+    } else {
+      const i = backLayerStack.lastIndexOf(fn);
+      if (i !== -1) { backLayerStack.splice(i, 1); backLayerStack.push(fn); }
+    }
+    const b = backLayerStack.lastIndexOf(boxLayer);      // (another word's box was showing)
+    if (b !== -1) { backLayerStack.splice(b, 1); backLayerStack.push(boxLayer); }
+  }
+
   async function judge(seg) {
     const h = seg._h || await hear(seg.audio);
     if (!h.heard || h.heard.length < 2) return;
@@ -987,33 +1151,38 @@
       // anything else not made out is taken as read correctly, quietly
       status(''); return;
     }
-    const eng = E();
-    const ref = eng.join(place.parts.map((p) => [p.ref, p.from]));
-    const res = eng.listen(ref, h.heard, { heardProbs: h.probs, minProb: 0.3, minProbJali: 0.7, heardTimes: h.times, strict: true, shar: true });
-    const bd = eng.boundaries(ref.phonemes, h.heard);
-    const lams = lamNotes(ref, h.heard, h.frames, h.tf);
-    res.forEach((w, k) => { if (lams[k] && lams[k].length) w.notes = w.notes.concat(lams[k]); });
-    // which ayah each word of the joined reading belongs to
+    // which ayah each word of the stretch belongs to
     const owner = [];
     place.parts.forEach((p) => { for (let k = p.from; k < p.to; k++) owner.push([p.a, k]); });
+    const judged = judgeWords(h, place, owner, await ayatOf(place.s));
     // The red lines stay until put right: a word of this stretch read well
     // loses its line, one read wrongly gets (or keeps) one; words not in
     // this stretch keep theirs. (A cough or any other sound that isn't the
     // text changes nothing.) The box goes with × or back, or once the last
     // red word has been put right.
     const hadErrors = errors.size;
-    res.forEach((w, k) => {
-      if (!owner[k]) return;
+    const seenNow = new Set();
+    let held = null;
+    judged.forEach((w, k) => {
+      if (!w || !owner[k]) return;
       if (lastForced && k === 0) return;                         // the word cut off before
-      if (seg.forced && k === res.length - 1) return;            // the word cut off now
+      if (seg.forced && k === owner.length - 1) return;          // the word cut off now
       const [a, u] = owner[k];
-      const notes = w.notes.filter(keepNote);
       const key = place.s + ':' + a + ':' + u;
-      if (notes.length) {
-        const sp = ref.spans[k] || [0, 0];
-        errors.set(key, { s: place.s, a, u, notes, heard: h.heard.slice(bd[sp[0]], bd[sp[1]]) });
-      } else errors.delete(key);
+      seenNow.add(key);
+      if (!w.notes.length) { clearError(key); return; }
+      const er = { s: place.s, a, u, notes: w.notes, heard: w.heard };
+      // the last word left unfinished: he may be about to say it again, so it
+      // waits for what comes next
+      const x = sq(w.heard), y = sq(w.want);
+      if (k === owner.length - 1 && x.length < y.length && y.startsWith(x)) held = [key, er];
+      else errors.set(key, er);
     });
+    if (unfinished) {
+      if (!seenNow.has(unfinished.key)) errors.set(unfinished.key, unfinished.er);
+      dropUnfinished();
+    }
+    if (held) holdUnfinished(held[0], held[1]);
     if (hadErrors && !errors.size && box) closeBox(true);
     lastForced = !!seg.forced;
     lastAt = { s: place.s, a: place.end.a };
@@ -1047,7 +1216,7 @@
     proc.onaudioprocess = (ev) => {
       const inp = ev.inputBuffer.getChannelData(0);
       // the app's own voice (a word played from the box, a recitation) is not the reader's
-      if (appSounding()) { acc = new Float32Array(0); started = false; cur = []; speech = 0; silent = 0; pre = []; ev.outputBuffer.getChannelData(0).fill(0); return; }
+      if (appSounding()) { acc = new Float32Array(0); started = false; cur = []; speech = 0; silent = 0; pre = []; voiceNow = false; ev.outputBuffer.getChannelData(0).fill(0); return; }
       const all = new Float32Array(acc.length + inp.length); all.set(acc); all.set(inp, acc.length);
       let o = 0;
       for (; o + FR <= all.length; o += FR) {
@@ -1082,7 +1251,7 @@
           }
         }
       }
-      acc = all.slice(o);
+      acc = all.slice(o); voiceNow = started;
       ev.outputBuffer.getChannelData(0).fill(0);
     };
     src.connect(proc); proc.connect(ctx.destination);
@@ -1105,7 +1274,7 @@
     try { mic.proc.disconnect(); mic.src.disconnect(); } catch (e) { /* ignore */ }
     mic.stream.getTracks().forEach((t) => t.stop());
     try { mic.ctx.close(); } catch (e) { /* ignore */ }
-    mic = null;
+    mic = null; voiceNow = false;
   }
 
   // ---------------- on the page: red lines under the words ----------------
@@ -1178,6 +1347,7 @@
     if (!document.body.classList.contains('landscape-lock')) { box.style.top = top + 'px'; box.style.left = left + 'px'; }
     else { box.style.top = '50%'; box.style.left = '50%'; box.style.transform = 'translate(-50%,-50%)'; }
     boxKey = er.s + ':' + er.a + ':' + er.u;
+    try { armLine(boxKey); } catch (e) { /* ignore */ }
     if (!had) { try { pushBackLayer(boxLayer); } catch (e) { /* ignore */ } }
     box.querySelector('.tjBoxX').addEventListener('click', (e) => { e.stopPropagation(); closeBox(true); });
     // moved anywhere with a finger
@@ -1242,8 +1412,10 @@
       clearInterval(paintTimer); paintTimer = setInterval(() => { if (errors.size) paint(); prefetchVisible(); }, 1200);
     } else {
       stopMic(); queue.length = 0;
-      errors.clear(); paint();
+      dropUnfinished(); voiceNow = false;
       closeBox(true);
+      [...lineLayers.keys()].forEach(clearError);
+      errors.clear(); paint();
       clearInterval(paintTimer);
       if (pill) { pill.remove(); pill = null; }
       toast('أُوقف تصحيح القراءة');
