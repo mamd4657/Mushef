@@ -120,6 +120,36 @@
   const counts = (n) => (n ? (WORDS_AR[n] || n + ' حركات') : 'بلا مد');
   const VOWEL_NAME = { 'َ': 'فتحة', 'ُ': 'ضمة', 'ِ': 'كسرة' };
 
+  // sounds told in words: a haraka or a madd sign drawn on its own can't be read
+  const LETTER_NAME = {
+    'ء': 'همزة', 'ب': 'باء', 'ت': 'تاء', 'ث': 'ثاء', 'ج': 'جيم', 'ح': 'حاء', 'خ': 'خاء', 'د': 'دال', 'ذ': 'ذال', 'ر': 'راء',
+    'ز': 'زاي', 'س': 'سين', 'ش': 'شين', 'ص': 'صاد', 'ض': 'ضاد', 'ط': 'طاء', 'ظ': 'ظاء', 'ع': 'عين', 'غ': 'غين', 'ف': 'فاء',
+    'ق': 'قاف', 'ك': 'كاف', 'ل': 'لام', 'م': 'ميم', 'ن': 'نون', 'ه': 'هاء', 'و': 'واو', 'ي': 'ياء', 'ٲ': 'همزة مسهلة',
+    'ں': 'نون مخفاة', '۾': 'ميم مخفاة', 'ۢ': 'ميم', 'پ': 'باء',
+  };
+  const LONG_NAME = { 'ا': 'ألف مد', 'ۥ': 'واو مد', 'ۦ': 'ياء مد' };
+  const WITH_VOWEL = { 'َ': 'مفتوحة', 'ُ': 'مضمومة', 'ِ': 'مكسورة' };
+  const theLetter = (c) => (LETTER_NAME[c] || LONG_NAME[c] ? 'ال' + (LETTER_NAME[c] || LONG_NAME[c]) : c);
+  // «عَا» -> «عين مفتوحة بعدها ألف مد», «ِۦ» -> «كسرة بعدها ياء مد»
+  function inWords(t) {
+    const parts = [];
+    for (let i = 0; i < t.length;) {
+      const c = t[i]; let j = i + 1;
+      while (t[j] === c) j++;
+      if (LETTER_NAME[c]) {
+        let p = LETTER_NAME[c];
+        if (j - i > 1 && c !== 'ں' && c !== '۾') p += ' مشددة';
+        if (t[j] === 'ڇ') { p += ' مقلقلة'; j++; }
+        if (WITH_VOWEL[t[j]]) { p += ' ' + WITH_VOWEL[t[j]]; j++; }
+        parts.push(p);
+      } else if (VOWEL_NAME[c]) parts.push(VOWEL_NAME[c]);
+      else if (LONG_NAME[c]) parts.push(LONG_NAME[c]);
+      else if (c === 'ڇ') parts.push('قلقلة');
+      i = j;
+    }
+    return parts.join(' بعدها ');
+  }
+
   // a precomputed reference for words [a, b) of an ayah
   function refOf(ayah, a, b) {
     const r = ayah.r[a + '-' + b];
@@ -289,17 +319,17 @@
     ikhfa_short: () => 'إخفاء: الغنة قصيرة',
     iqlab_missed: () => 'إقلاب: تُقلب النون ميمًا مخفاة مع الغنة',
     iqlab_shar: () => 'إقلاب: نطقتَ النون، والصواب قلبها ميمًا',
-    idgham_missed: (k) => `إدغام: أظهرتَ النون، والصواب إدغامها في ${k.letter}`,
+    idgham_missed: (k) => `إدغام: أظهرتَ النون، والصواب إدغامها في ${theLetter(k.letter)}`,
     idgham_ghunnah_short: () => 'إدغام بغنة: الغنة ناقصة',
-    shadda_missing: (k) => `الشدة على ${k.letter} غير ظاهرة`,
-    qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${k.letter}`,
-    letter: (k) => `نطقتَ «${k.heard}» بدل «${k.want}»`,
+    shadda_missing: (k) => `الشدة على ${theLetter(k.letter)} غير ظاهرة`,
+    qalqalah_missing: (k) => `القلقلة غير ظاهرة على ${theLetter(k.letter)}`,
+    letter: (k) => `نطقتَ: ${inWords(k.heard)}، والصواب: ${inWords(k.want)}`,
     vowel: (k) => `الحركة: ${k.heard} بدل ${k.want}`,
-    qalqala_missing: (k) => `لم تُقلقل «${k.letter}» عند الوقف، فخرجت كأنها «${k.heard}»`,
+    qalqala_missing: (k) => `لم تُقلقل ${theLetter(k.letter)} عند الوقف، فخرجت كأنها ${inWords(k.heard)}`,
     stop_vowel: () => 'وقفتَ على هذه الكلمة بحركة، والصواب الوقف بالسكون',
-    vowel_added: (k) => `حرّكتَ الساكن: قرأتَ «${k.letter}» ب${k.heard}، والصواب أنها ساكنة`,
-    dropped: (k) => `سقط حرف: ${k.want}`,
-    added: (k) => `زيادة: ${k.heard}`,
+    vowel_added: (k) => `حرّكتَ الساكن: قرأتَ ${theLetter(k.letter)} ب${k.heard}، والصواب أنها ساكنة`,
+    dropped: (k) => `سقط من نطقك: ${inWords(k.want)}`,
+    added: (k) => `زدتَ: ${inWords(k.heard)}`,
     word_missing: () => 'لم تُقرأ هذه الكلمة',
   };
 
@@ -487,7 +517,7 @@
       ok: !notes[k].some((n) => n.severity === 'jali') && !notes[k].length, notes: notes[k], madd: maddHeard[k] }));
   }
 
-  const api = { distance, opcodes, recited, listen, refOf, join, boundaries, stripLen };
+  const api = { distance, opcodes, recited, listen, refOf, join, boundaries, stripLen, inWords };
   // tafkhim / tarqiq of ر and ل, from the model's tafkhim head.
   // tf: log probs per frame [T x 4] (0 blank, 1 mofakham, 2 moraqaq,
   // 3 low_mofakham); frames: the frame of each heard symbol. For each ر / ل
@@ -1108,7 +1138,7 @@
 
   // ---------------- the box that says what was wrong ----------------
   function readable(t) {
-    return (t || '').replace(/ۥ/g, 'و').replace(/ۦ/g, 'ي').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/[ڇـؙ۪ۜ]/g, '');
+    return (t || '').replace(/ۥ/g, 'و').replace(/ۦ/g, 'ي').replace(/ں/g, 'ن').replace(/۾/g, 'م').replace(/ٲ/g, 'ا').replace(/[ڇـؙ۪ۜ]/g, '').replace(/^[َُِ]+/, '');
   }
   function closeBox(drop) {
     if (!box) return;
