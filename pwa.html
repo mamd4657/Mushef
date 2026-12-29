@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>المصحف الخاص</title>
+<meta name="description" content="مصحف إلكتروني بميزات التلاوة والمعاني والتفسير والإعراب والأدعية">
+<meta name="theme-color" content="#0E4433">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+</head>
+<body style="font-family:sans-serif;text-align:center;padding:40px;background:#FBF5E4;color:#0E4433">
+<!-- A small page that only points to the app's manifest, so that store
+     packaging tools (PWABuilder) can read it quickly; the app itself is
+     index.html, which is too large for them to load in time. -->
+<p><a href="./index.html">المصحف الخاص</a></p>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});</script>
+</body>
+</html>
